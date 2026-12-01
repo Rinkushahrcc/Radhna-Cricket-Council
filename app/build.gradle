@@ -16,6 +16,22 @@ android {
         versionName '0.1.0'
     }
 
+    signingConfigs {
+        release {
+            storeFile file("release-key.jks")
+            storePassword System.getenv("RCC_KEYSTORE_PASSWORD")
+            keyAlias "rcc-upload"
+            keyPassword System.getenv("RCC_KEYSTORE_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -25,3 +41,4 @@ android {
         jvmTarget = '17'
     }
 }
+
