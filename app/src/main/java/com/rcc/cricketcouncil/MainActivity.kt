@@ -88,6 +88,10 @@ class MainActivity : Activity() {
             hint = "Player / Batsman name"
             isSingleLine = true
         }
+        val bowlerInput = EditText(this).apply {
+            hint = "Bowler name"
+            isSingleLine = true
+        }
         val targetInput = EditText(this).apply {
             hint = "Target runs (e.g. 50)"
             inputType = 2
@@ -102,30 +106,33 @@ class MainActivity : Activity() {
         }
 
         root.addView(playerInput)
+        root.addView(bowlerInput)
         root.addView(targetInput)
         root.addView(oversInput)
         root.addView(wicketsInput)
 
         addButton(root, "START SCHEME MATCH") {
             val player = playerInput.text.toString().trim()
+            val bowler = bowlerInput.text.toString().trim()
             val target = targetInput.text.toString().toIntOrNull()
             val overs = oversInput.text.toString().toIntOrNull()
             val wicketLimit = wicketsInput.text.toString().toIntOrNull()
 
             when {
-                player.isBlank() -> toast("Enter player name")
+                player.isBlank() -> toast("Enter batsman name")
+                bowler.isBlank() -> toast("Enter bowler name")
                 target == null || target <= 0 -> toast("Enter a valid run target")
                 overs == null || overs !in 1..50 -> toast("Overs must be between 1 and 50")
                 wicketLimit == null || wicketLimit !in 1..10 ->
                     toast("Wicket limit must be between 1 and 10")
-                else -> showScoring(player, target, overs, wicketLimit)
+                else -> showScoring(player, bowler, target, overs, wicketLimit)
             }
         }
         addButton(root, "BACK TO DASHBOARD") { showDashboard() }
         setContentView(root)
     }
 
-    private fun showScoring(player: String, target: Int, maxOvers: Int, wicketLimit: Int) {
+    private fun showScoring(player: String, bowler: String, target: Int, maxOvers: Int, wicketLimit: Int) {
         var runs = 0
         var wickets = 0
         var legalBalls = 0
@@ -136,6 +143,11 @@ class MainActivity : Activity() {
 
         root.addView(TextView(this).apply {
             text = "Batsman: $player"
+            textSize = 18f
+            setTextColor(Color.BLACK)
+        })
+        root.addView(TextView(this).apply {
+            text = "Bowler: $bowler"
             textSize = 18f
             setTextColor(Color.BLACK)
         })
