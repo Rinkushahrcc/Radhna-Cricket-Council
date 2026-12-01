@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         root = newScreen("SCHEME MATCH SETUP")
         val playerInput = EditText(this).apply {
             hint = "Player / Batsman name"
-            singleLine = true
+            isSingleLine = true
         }
         val targetInput = EditText(this).apply {
             hint = "Target runs (e.g. 50)"
