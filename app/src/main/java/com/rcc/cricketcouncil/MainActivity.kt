@@ -66,9 +66,9 @@ class MainActivity : Activity() {
     private fun showDashboard() {
         root = newScreen("RCC CRICKET COUNCIL")
         addButton(root, "SCHEME MATCH") { showSchemeSetup() }
+        addButton(root, "LIMITED OVER MATCH") { showTeamMatchSetup(false) }
+        addButton(root, "TEST MATCH") { showTeamMatchSetup(true) }
         listOf(
-            "LIMITED OVER MATCH",
-            "TEST MATCH",
             "PLAYER PROFILES & STATS",
             "TOURNAMENTS & RANKINGS",
             "SETTINGS"
@@ -284,4 +284,179 @@ class MainActivity : Activity() {
         updateScore()
         setContentView(root)
     }
+
+    private fun showTeamMatchSetup(isTest: Boolean) {
+        val title = if (isTest) "TEST MATCH SETUP" else "LIMITED OVER MATCH SETUP"
+        root = newScreen(title)
+        val teamAInput = EditText(this).apply {
+            hint = "Team 1 name"
+            isSingleLine = true
+        }
+        val teamBInput = EditText(this).apply {
+            hint = "Team 2 name"
+            isSingleLine = true
+        }
+        val oversInput = EditText(this).apply {
+            hint = "Overs per innings (e.g. 20)"
+            inputType = 2
+        }
+        root.addView(teamAInput)
+        root.addView(teamBInput)
+        if (!isTest) root.addView(oversInput)
+        addButton(root, if (isTest) "START TEST MATCH" else "START LIMITED OVER MATCH") {
+            val teamA = teamAInput.text.toString().trim()
+            val teamB = teamBInput.text.toString().trim()
+            val overs = if (isTest) 0 else oversInput.text.toString().toIntOrNull()
+            when {
+                teamA.isBlank() -> toast("Enter Team 1 name")
+                teamB.isBlank() -> toast("Enter Team 2 name")
+                teamA.equals(teamB, ignoreCase = true) -> toast("Enter two different team names")
+                !isTest && (overs == null || overs !in 1..50) ->
+                    toast("Overs must be between 1 and 50")
+                else -> showTeamMatchScoring(teamA, teamB, isTest, overs ?: 0)
+            }
+        }
+        addButton(root, "BACK TO DASHBOARD") { showDashboard() }
+        setContentView(root)
+    }
+
+    private fun showTeamMatchScoring(teamA: String, teamB: String, isTest: Boolean, maxOvers: Int) {
+        val inningsCount = if (isTest) 4 else 2
+        val scores = mutableListOf<Int>()
+        val wicketsByInnings = mutableListOf<Int>()
+        var innings = 1
+        var runs = 0
+        var wickets = 0
+        var legalBalls = 0
+        var finished = false
+        val history = mutableListOf<BallEvent>()
+        val battingTeam: (Int) -> String = { n -> if (n % 2 == 1) teamA else teamB }
+        val bowlingTeam: (Int) -> String = { n -> if (n % 2 == 1) teamB else teamA }
+
+        root = newScreen(if (isTest) "TEST MATCH LIVE SCORE" else "LIMITED OVER LIVE SCORE")
+        val inningsLabel = TextView(this).apply {
+            textSize = 18f
+            setTextColor(Color.BLACK)
+        }
+        val scoreLabel = TextView(this).apply {
+            textSize = 30f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(13, 29, 51))
+            setPadding(0, dp(12), 0, dp(8))
+        }
+        val oversLabel = TextView(this).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.DKGRAY)
+        }
+        val totalsLabel = TextView(this).apply {
+            textSize = 15f
+            setTextColor(Color.DKGRAY)
+        }
+        val resultLabel = TextView(this).apply {
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(0, 110, 50))
+        }
+        val historyLabel = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.DKGRAY)
+        }
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        fun updateScore() {
+            inningsLabel.text = "Innings $innings of $inningsCount: ${battingTeam(innings)} batting | ${bowlingTeam(innings)} bowling"
+            scoreLabel.text = "$runs / $wickets"
+            oversLabel.text = if (isTest) {
+                "Overs: ${legalBalls / 6}.${legalBalls % 6} (no over limit)"
+            } else {
+                "Overs: ${legalBalls / 6}.${legalBalls % 6} / $maxOvers"
+            }
+            totalsLabel.text = scores.mapIndexed { index, score ->
+                "Innings ${index + 1} (${battingTeam(index + 1)}): $score/${wicketsByInnings[index]}"
+            }.joinToString("\\n")
+            historyLabel.text = if (history.isEmpty()) "Ball history will appear here"
+                else "Ball history: " + history.joinToString("  ") { it.label }
+        }
+
+        fun finishMatch() {
+            finished = true
+            controls.visibility = View.GONE
+            val totalA = scores.filterIndexed { index, _ -> battingTeam(index + 1) == teamA }.sum()
+            val totalB = scores.filterIndexed { index, _ -> battingTeam(index + 1) == teamB }.sum()
+            resultLabel.text = when {
+                totalA > totalB -> "$teamA win by ${totalA - totalB} runs (aggregate)"
+                totalB > totalA -> "$teamB win by ${totalB - totalA} runs (aggregate)"
+                else -> "Match tied"
+            }
+            addButton(root, "BACK TO DASHBOARD") { showDashboard() }
+        }
+
+        fun endInnings() {
+            if (finished) return
+            scores.add(runs)
+            wicketsByInnings.add(wickets)
+            if (innings >= inningsCount) {
+                finishMatch()
+            } else {
+                innings++
+                runs = 0
+                wickets = 0
+                legalBalls = 0
+                history.clear()
+                resultLabel.text = "Innings completed. Next: ${battingTeam(innings)}"
+                updateScore()
+            }
+        }
+
+        fun record(label: String, addRuns: Int, legal: Boolean, wicket: Boolean = false) {
+            if (finished) return
+            if (wickets >= 10 || (!isTest && legalBalls >= maxOvers * 6)) return
+            history.add(BallEvent(label, addRuns, if (wicket) 1 else 0, if (legal) 1 else 0))
+            runs += addRuns
+            if (wicket) wickets++
+            if (legal) legalBalls++
+            updateScore()
+            if (wickets >= 10 || (!isTest && legalBalls >= maxOvers * 6)) {
+                endInnings()
+            }
+        }
+
+        root.addView(inningsLabel)
+        root.addView(scoreLabel)
+        root.addView(oversLabel)
+        root.addView(totalsLabel)
+        val runRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(0, 1, 2, 3, 4, 6).forEach { value ->
+            runRow.addView(Button(this).apply {
+                text = value.toString()
+                setOnClickListener { record(value.toString(), value, true) }
+                layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                    setMargins(dp(2), dp(2), dp(2), dp(2))
+                }
+            })
+        }
+        controls.addView(runRow)
+        addButton(controls, "WICKET") { record("W", 0, true, wicket = true) }
+        addButton(controls, "WIDE (+1)") { record("Wd", 1, false) }
+        addButton(controls, "NO BALL (+1)") { record("Nb", 1, false) }
+        addButton(controls, "UNDO LAST BALL") {
+            if (!finished && history.isNotEmpty()) {
+                val last = history.removeAt(history.lastIndex)
+                runs = (runs - last.runs).coerceAtLeast(0)
+                wickets = (wickets - last.wickets).coerceAtLeast(0)
+                legalBalls = (legalBalls - last.legalBalls).coerceAtLeast(0)
+                updateScore()
+            } else toast("No ball to undo")
+        }
+        addButton(controls, "END INNINGS") { endInnings() }
+        root.addView(controls)
+        root.addView(resultLabel)
+        root.addView(historyLabel)
+        updateScore()
+        setContentView(root)
+    }
+
 }
