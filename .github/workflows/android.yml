@@ -1,13 +1,15 @@
+
 name: Build RCC Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -16,18 +18,26 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: "8.9"
 
-      - name: Build APK
-        run: gradle assembleDebug
+      - name: Decode signing key
+        env:
+          RCC_KEYSTORE_BASE64: ${{ secrets.RCC_KEYSTORE_BASE64 }}
+        run: |
+          echo "$RCC_KEYSTORE_BASE64" | base64 --decode > app/release-key.jks
 
-      - name: Upload APK
+      - name: Build Release APK
+        env:
+          RCC_KEYSTORE_PASSWORD: ${{ secrets.RCC_KEYSTORE_PASSWORD }}
+        run: gradle assembleRelease
+
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: RCC-debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: RCC-Release-APK
+          path: app/build/outputs/apk/release/app-release.apk
