@@ -23,6 +23,9 @@ class MainActivity : Activity() {
     private var verificationId: String? = null
     private var pendingPhoneNumber: String = ""
     private val playerPrefs by lazy { getSharedPreferences("rcc_players", MODE_PRIVATE) }
+    private val settingsPrefs by lazy { getSharedPreferences("rcc_settings", MODE_PRIVATE) }
+    private fun isHindi(): Boolean = settingsPrefs.getString("language", "en") == "hi"
+    private fun label(english: String, hindi: String): String = if (isHindi()) hindi else english
     private val playerNames = mutableSetOf<String>()
 
     private fun loadPlayers() {
@@ -145,9 +148,60 @@ class MainActivity : Activity() {
         addButton(root, "TEST MATCH") { showTeamMatchSetup(true) }
         addButton(root, "PLAYERS / PLAYER PROFILES") { showPlayers() }
         addButton(root, "TEAMS & PLAYING XI") { showTeams() }
-        addButton(root, "TOURNAMENTS & RANKINGS") { toast("Tournament module is planned") }
-        addButton(root, "SETTINGS") { toast("Settings module is planned") }
+        addButton(root, label("TOURNAMENTS & RANKINGS", "टूर्नामेंट और रैंकिंग")) { toast("Tournament module is planned") }
+        addButton(root, label("MY ACCOUNT", "मेरा अकाउंट")) { showMyAccount() }
+        addButton(root, label("SETTINGS", "सेटिंग्स")) { showSettings() }
         setContentView(root)
+    }
+
+    private fun showMyAccount() {
+        val user = auth.currentUser
+        if (user == null) { showLogin(); return }
+        root = newScreen(label("MY ACCOUNT", "मेरा अकाउंट"))
+        root.addView(TextView(this).apply {
+            text = label("Mobile number: ${user.phoneNumber ?: "Not available"}\\nAccount ID: ${user.uid}", "मोबाइल नंबर: ${user.phoneNumber ?: "उपलब्ध नहीं"}\\nअकाउंट आईडी: ${user.uid}")
+            textSize = 16f
+            setTextColor(Color.DKGRAY)
+            setPadding(0, dp(16), 0, dp(16))
+        })
+        addButton(root, label("BACK", "वापस")) { showDashboard() }
+        setContentView(root)
+    }
+
+    private fun showSettings() {
+        root = newScreen(label("SETTINGS", "सेटिंग्स"))
+        root.addView(TextView(this).apply {
+            text = label("Choose app language", "ऐप की भाषा चुनें")
+            textSize = 17f
+            setTextColor(Color.DKGRAY)
+            setPadding(0, dp(12), 0, dp(12))
+        })
+        addButton(root, label("English", "अंग्रेज़ी")) {
+            settingsPrefs.edit().putString("language", "en").apply()
+            toast("Language set to English")
+            showDashboard()
+        }
+        addButton(root, label("हिन्दी", "हिन्दी")) {
+            settingsPrefs.edit().putString("language", "hi").apply()
+            toast("भाषा हिन्दी कर दी गई")
+            showDashboard()
+        }
+        addButton(root, label("LOG OUT", "लॉग आउट")) { confirmLogout() }
+        addButton(root, label("BACK", "वापस")) { showDashboard() }
+        setContentView(root)
+    }
+
+    private fun confirmLogout() {
+        AlertDialog.Builder(this)
+            .setTitle(label("Log out?", "लॉग आउट करें?"))
+            .setMessage(label("You will need to verify your mobile number again to log in.", "लॉगिन के लिए आपको मोबाइल नंबर फिर से सत्यापित करना होगा।"))
+            .setNegativeButton(label("Cancel", "रद्द करें"), null)
+            .setPositiveButton(label("Log out", "लॉग आउट")) { _, _ ->
+                auth.signOut()
+                showLogin()
+                toast(label("Logged out successfully", "सफलतापूर्वक लॉग आउट हो गए"))
+            }
+            .show()
     }
 
     private fun toast(message: String) {
