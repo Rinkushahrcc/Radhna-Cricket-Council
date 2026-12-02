@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1061852574577",
+    "project_id": "rakhna-cricket-council",
+    "storage_bucket": "rakhna-cricket-council.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1061852574577:android:38f1d17ed8ed3fade23cd0",
+        "android_client_info": {
+          "package_name": "com.rcc.cricketcouncil"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBI7ZMY1dHDs4AGj-cDk7LQjTCE9QPvlW8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
