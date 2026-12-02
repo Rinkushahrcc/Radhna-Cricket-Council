@@ -61,7 +61,7 @@ class MainActivity : Activity() {
             text = titleText
             textSize = 23f
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(Color.rgb(230, 190, 87))
             setPadding(dp(10), dp(18), dp(10), dp(18))
             setBackgroundColor(Color.rgb(12, 31, 56))
         })
