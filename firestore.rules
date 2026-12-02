@@ -31,7 +31,7 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid == resource.data.ownerUid;
-      allow delete: if isAdmin();
+      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid || isAdmin();
     }
 
     match /teams/{teamId} {
