@@ -86,15 +86,45 @@ class MainActivity : Activity() {
     }
     private fun showLogin() {
         root = newScreen("RADHNA CRICKET COUNCIL")
-        root.addView(EditText(this).apply {
-            hint = "Mobile number"
-            inputType = 3
-        })
+        root.addView(TextView(this).apply { text = "Login with mobile number"; textSize = 17f; setTextColor(Color.DKGRAY) })
+        val phoneInput = EditText(this).apply { hint = "Mobile number with country code, e.g. +919876543210"; inputType = 3; isSingleLine = true }
+        val otpInput = EditText(this).apply { hint = "6-digit OTP"; inputType = 2; isSingleLine = true }
+        root.addView(phoneInput)
         addButton(root, "SEND OTP") {
-            toast("OTP service setup is pending")
+            val phone = phoneInput.text.toString().trim().replace(" ", "")
+            if (!phone.startsWith("+") || phone.length !in 9..16) toast("Enter number with country code, e.g. +919876543210")
+            else { pendingPhoneNumber = phone; requestPhoneOtp(phone) }
         }
-        addButton(root, "PREVIEW RCC DASHBOARD") { showDashboard() }
+        root.addView(otpInput)
+        addButton(root, "VERIFY OTP & LOGIN") {
+            val id = verificationId
+            val code = otpInput.text.toString().trim()
+            if (id == null) toast("First tap SEND OTP")
+            else if (code.length != 6) toast("Enter the 6-digit OTP")
+            else completePhoneLogin(PhoneAuthProvider.getCredential(id, code))
+        }
         setContentView(root)
+    }
+
+    private fun requestPhoneOtp(phone: String) {
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: PhoneAuthCredential) { completePhoneLogin(credential) }
+            override fun onVerificationFailed(e: FirebaseException) { toast("OTP failed: " + (e.localizedMessage ?: "Please try again")) }
+            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) { verificationId = id; toast("OTP sent. Check your SMS.") }
+        }
+        val options = PhoneAuthOptions.newBuilder(auth).setPhoneNumber(phone).setTimeout(60L, TimeUnit.SECONDS).setActivity(this).setCallbacks(callbacks).build()
+        PhoneAuthProvider.verifyPhoneNumber(options)
+    }
+
+    private fun completePhoneLogin(credential: PhoneAuthCredential) {
+        auth.signInWithCredential(credential).addOnCompleteListener(this) { task ->
+            if (!task.isSuccessful) { toast("Login failed: " + (task.exception?.localizedMessage ?: "Check OTP")); return@addOnCompleteListener }
+            val user = auth.currentUser ?: return@addOnCompleteListener
+            val profile = hashMapOf<String, Any>("uid" to user.uid, "phoneNumber" to (user.phoneNumber ?: pendingPhoneNumber), "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp())
+            cloudDb.collection("users").document(user.uid).set(profile, SetOptions.merge()).addOnCompleteListener {
+                toast("RCC login successful"); showDashboard()
+            }
+        }
     }
 
     private fun showDashboard() {
