@@ -349,6 +349,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Color.DKGRAY)
         }
+        val runRateLabel = TextView(this).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(0, 90, 130))
+            setPadding(0, dp(6), 0, dp(6))
+        }
         val totalsLabel = TextView(this).apply {
             textSize = 15f
             setTextColor(Color.DKGRAY)
@@ -373,6 +379,19 @@ class MainActivity : Activity() {
                 "Overs: ${legalBalls / 6}.${legalBalls % 6} (no over limit)"
             } else {
                 "Overs: ${legalBalls / 6}.${legalBalls % 6} / $maxOvers"
+            }
+            val currentRunRate = if (legalBalls > 0) runs * 6.0 / legalBalls else 0.0
+            val currentRateText = String.format(java.util.Locale.US, "%.2f", currentRunRate)
+            if (!isTest && innings == 2 && scores.isNotEmpty()) {
+                val target = scores[0] + 1
+                val runsNeeded = (target - runs).coerceAtLeast(0)
+                val ballsRemaining = (maxOvers * 6 - legalBalls).coerceAtLeast(0)
+                val requiredRunRate = if (ballsRemaining > 0) runsNeeded * 6.0 / ballsRemaining else 0.0
+                val requiredRateText = String.format(java.util.Locale.US, "%.2f", requiredRunRate)
+                runRateLabel.text = "CRR: $currentRateText   |   RRR: $requiredRateText\\nTarget: $target  |  Need: $runsNeeded runs"
+            } else {
+                runRateLabel.text = "Current Run Rate (CRR): $currentRateText" +
+                    if (!isTest) "   |   Required Run Rate (RRR): —" else ""
             }
             totalsLabel.text = scores.mapIndexed { index, score ->
                 "Innings ${index + 1} (${battingTeam(index + 1)}): $score/${wicketsByInnings[index]}"
@@ -427,6 +446,7 @@ class MainActivity : Activity() {
         root.addView(inningsLabel)
         root.addView(scoreLabel)
         root.addView(oversLabel)
+        root.addView(runRateLabel)
         root.addView(totalsLabel)
         val runRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(0, 1, 2, 3, 4, 6).forEach { value ->
