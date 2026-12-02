@@ -364,10 +364,10 @@ class MainActivity : Activity() {
                 val selected = available.map { currentXI.contains(it) }.toBooleanArray()
                 AlertDialog.Builder(this)
                     .setTitle("$teamName - Select Playing XI (max 11)")
-                    .setMultiChoiceItems(available.toTypedArray(), selected) { _, which, checked ->
+                    .setMultiChoiceItems(available.toTypedArray(), selected) { dialog, which, checked ->
                         if (checked && selected.count { it } > 11) {
                             selected[which] = false
-                            (it as? AlertDialog)?.listView?.setItemChecked(which, false)
+                            (dialog as? AlertDialog)?.listView?.setItemChecked(which, false)
                             toast("Playing XI maximum is 11 players")
                         } else selected[which] = checked
                     }
