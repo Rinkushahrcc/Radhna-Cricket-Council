@@ -1,6 +1,7 @@
 package com.rcc.cricketcouncil
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
 import android.view.Gravity
@@ -50,6 +51,14 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun showExtraRunsDialog(title: String, onSelected: (Int) -> Unit) {
+        val options = (0..6).map { "$it additional runs" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(options) { _, which -> onSelected(which) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
     private fun showLogin() {
         root = newScreen("RADHNA CRICKET COUNCIL")
         root.addView(EditText(this).apply {
@@ -254,8 +263,16 @@ class MainActivity : Activity() {
         controls.addView(runRow)
 
         addButton(controls, "WICKET") { record("W", 0, true, wicket = true) }
-        addButton(controls, "WIDE (+1, ball not counted)") { record("Wd", 1, false) }
-        addButton(controls, "NO BALL (+1, ball not counted)") { record("Nb", 1, false) }
+        addButton(controls, "WIDE + additional runs") {
+            showExtraRunsDialog("Wide: additional runs") { extra ->
+                record(if (extra == 0) "Wd" else "Wd+$extra", 1 + extra, false)
+            }
+        }
+        addButton(controls, "NO BALL + additional runs") {
+            showExtraRunsDialog("No Ball: additional runs") { extra ->
+                record(if (extra == 0) "Nb" else "Nb+$extra", 1 + extra, false)
+            }
+        }
         addButton(controls, "UNDO LAST BALL") {
             if (!finished && history.isNotEmpty()) {
                 val last = history.removeAt(history.lastIndex)
@@ -460,8 +477,16 @@ class MainActivity : Activity() {
         }
         controls.addView(runRow)
         addButton(controls, "WICKET") { record("W", 0, true, wicket = true) }
-        addButton(controls, "WIDE (+1)") { record("Wd", 1, false) }
-        addButton(controls, "NO BALL (+1)") { record("Nb", 1, false) }
+        addButton(controls, "WIDE + additional runs") {
+            showExtraRunsDialog("Wide: additional runs") { extra ->
+                record(if (extra == 0) "Wd" else "Wd+$extra", 1 + extra, false)
+            }
+        }
+        addButton(controls, "NO BALL + additional runs") {
+            showExtraRunsDialog("No Ball: additional runs") { extra ->
+                record(if (extra == 0) "Nb" else "Nb+$extra", 1 + extra, false)
+            }
+        }
         addButton(controls, "UNDO LAST BALL") {
             if (!finished && history.isNotEmpty()) {
                 val last = history.removeAt(history.lastIndex)
