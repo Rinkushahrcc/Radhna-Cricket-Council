@@ -570,6 +570,26 @@ class MainActivity : Activity() {
                 record(if (extra == 0) "Nb" else "Nb+$extra", 1 + extra, false)
             }
         }
+        addButton(controls, "BYE") {
+            showExtraRunsDialog("Bye runs") { extra ->
+                record("B$extra", extra, true)
+            }
+        }
+        addButton(controls, "LEG BYE") {
+            showExtraRunsDialog("Leg-bye runs") { extra ->
+                record("Lb$extra", extra, true)
+            }
+        }
+        addButton(controls, "BYE") {
+            showExtraRunsDialog("Bye runs") { extra ->
+                record("B$extra", extra, true)
+            }
+        }
+        addButton(controls, "LEG BYE") {
+            showExtraRunsDialog("Leg-bye runs") { extra ->
+                record("Lb$extra", extra, true)
+            }
+        }
         addButton(controls, "UNDO LAST BALL") {
             if (!finished && history.isNotEmpty()) {
                 val last = history.removeAt(history.lastIndex)
