@@ -613,14 +613,93 @@ class MainActivity : Activity() {
         root.addView(controls)
         root.addView(resultLabel)
         root.addView(historyLabel)
-        addButton(root, "END MATCH") {
-            if (!finished) {
+        var savingMatch = false
+        var matchSaved = false
+        val finalizeButton = Button(this).apply {
+            text = "SAVE & FINALIZE MATCH"
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(22, 112, 82))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener {
+                if (matchSaved || savingMatch) return@setOnClickListener
+                val user = auth.currentUser
+                if (user == null) {
+                    toast("Please log in again before saving this scorecard")
+                    showLogin()
+                    return@setOnClickListener
+                }
+
                 finished = true
                 controls.visibility = View.GONE
-                resultLabel.text = if (runs >= target) "YOU WIN!" else "MATCH ENDED"
-                addButton(root, "BACK TO DASHBOARD") { showDashboard() }
+                if (resultLabel.text.isNullOrBlank()) {
+                    resultLabel.text = if (runs >= target) "YOU WIN! Target achieved." else "MATCH ENDED"
+                }
+
+                savingMatch = true
+                isEnabled = false
+                text = "SAVING SCORECARD..."
+
+                val resultText = resultLabel.text.toString()
+                val matchRef = cloudDb.collection("matches").document()
+                val auditRef = cloudDb.collection("matchAudit").document()
+                val ballHistory = history.map { event ->
+                    hashMapOf<String, Any>(
+                        "label" to event.label,
+                        "runs" to event.runs,
+                        "wickets" to event.wickets,
+                        "legalBalls" to event.legalBalls
+                    )
+                }
+                val scorecard = hashMapOf<String, Any>(
+                    "matchType" to "SCHEME_MATCH",
+                    "batsman" to player,
+                    "bowler" to bowler,
+                    "targetRuns" to target,
+                    "oversLimit" to maxOvers,
+                    "wicketLimit" to wicketLimit,
+                    "runs" to runs,
+                    "wickets" to wickets,
+                    "legalBalls" to legalBalls,
+                    "overs" to "${legalBalls / 6}.${legalBalls % 6}",
+                    "result" to resultText,
+                    "ballHistory" to ballHistory,
+                    "status" to "FINALIZED",
+                    "ownerUid" to user.uid,
+                    "createdBy" to user.uid,
+                    "finalizedBy" to user.uid,
+                    "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                    "finalizedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                )
+                val auditEntry = hashMapOf<String, Any>(
+                    "matchId" to matchRef.id,
+                    "action" to "FINALIZE",
+                    "matchType" to "SCHEME_MATCH",
+                    "actorUid" to user.uid,
+                    "reason" to "Scorecard finalized from RCC app",
+                    "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                )
+                val batch = cloudDb.batch()
+                batch.set(matchRef, scorecard)
+                batch.set(auditRef, auditEntry)
+                batch.commit()
+                    .addOnSuccessListener {
+                        savingMatch = false
+                        matchSaved = true
+                        text = "MATCH SAVED"
+                        toast("Scheme Match scorecard finalized and saved")
+                        addButton(root, "BACK TO DASHBOARD") { showDashboard() }
+                    }
+                    .addOnFailureListener { error ->
+                        savingMatch = false
+                        isEnabled = true
+                        text = "SAVE & FINALIZE MATCH"
+                        toast("Could not save scorecard: ${error.localizedMessage ?: "Check internet and Firestore rules"}")
+                    }
             }
         }
+        root.addView(finalizeButton)
 
         updateScore()
         setContentView(root)
