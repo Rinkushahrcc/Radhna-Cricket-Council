@@ -55,7 +55,7 @@ class MainActivity : Activity() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(18))
-            setBackgroundColor(Color.rgb(245, 247, 249))
+            setBackgroundColor(Color.rgb(242, 246, 248))
         }
         layout.addView(TextView(this).apply {
             text = titleText
@@ -63,7 +63,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setPadding(dp(10), dp(18), dp(10), dp(18))
-            setBackgroundColor(Color.rgb(13, 29, 51))
+            setBackgroundColor(Color.rgb(12, 31, 56))
         })
         return layout
     }
@@ -72,6 +72,10 @@ class MainActivity : Activity() {
         parent.addView(Button(this).apply {
             text = label
             isAllCaps = false
+            textSize = 15f
+            setTextColor(Color.rgb(255, 255, 255))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(22, 112, 82))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             setOnClickListener { action() }
         })
     }
