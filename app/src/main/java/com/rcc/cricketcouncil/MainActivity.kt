@@ -133,6 +133,7 @@ class MainActivity : Activity() {
         addButton(root, "LIMITED OVER MATCH") { showTeamMatchSetup(false) }
         addButton(root, "TEST MATCH") { showTeamMatchSetup(true) }
         addButton(root, "PLAYERS / PLAYER PROFILES") { showPlayers() }
+        addButton(root, "TEAMS & PLAYING XI") { showTeams() }
         addButton(root, "TOURNAMENTS & RANKINGS") { toast("Tournament module is planned") }
         addButton(root, "SETTINGS") { toast("Settings module is planned") }
         setContentView(root)
@@ -262,6 +263,125 @@ class MainActivity : Activity() {
         addButton(root, "BACK TO DASHBOARD") { showDashboard() }
         setContentView(root)
         refreshPlayers()
+    }
+
+    private fun showTeams() {
+        val user = auth.currentUser
+        if (user == null) { showLogin(); return }
+        val ownerUid = user.uid
+        root = newScreen("TEAMS & PLAYING XI")
+        root.addView(TextView(this).apply {
+            text = "Create teams and select up to 11 players from your Cloud Player Register."
+            textSize = 14f
+            setTextColor(Color.DKGRAY)
+        })
+        val teamInput = EditText(this).apply { hint = "Enter team name"; isSingleLine = true }
+        root.addView(teamInput)
+        val teamList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(teamList)
+
+        fun refreshTeams() {
+            cloudDb.collection("teams").whereEqualTo("ownerUid", ownerUid).get()
+                .addOnSuccessListener { snapshot ->
+                    teamList.removeAllViews()
+                    val teams = snapshot.documents.sortedBy { it.getString("teamName")?.lowercase() ?: "" }
+                    if (teams.isEmpty()) teamList.addView(TextView(this).apply {
+                        text = "No teams created yet."
+                        setTextColor(Color.DKGRAY)
+                    })
+                    teams.forEach { doc ->
+                        val teamName = doc.getString("teamName") ?: "Unnamed team"
+                        val xi = doc.get("playingXI") as? List<*> ?: emptyList<Any>()
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(0, dp(8), 0, dp(8))
+                        }
+                        row.addView(TextView(this).apply {
+                            text = "$teamName  |  Playing XI: ${xi.size}/11"
+                            textSize = 17f
+                            setTextColor(Color.BLACK)
+                        })
+                        row.addView(TextView(this).apply {
+                            text = if (xi.isEmpty()) "Tap EDIT XI to select players" else xi.joinToString(", ")
+                            textSize = 13f
+                            setTextColor(Color.DKGRAY)
+                        })
+                        addButton(row, "EDIT PLAYING XI") { editPlayingXI(doc.id, teamName, xi.mapNotNull { it as? String }, ownerUid) }
+                        addButton(row, "DELETE TEAM") {
+                            AlertDialog.Builder(this@MainActivity)
+                                .setMessage("Delete team $teamName?")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Delete") { _, _ ->
+                                    doc.reference.delete().addOnSuccessListener { refreshTeams(); toast("Team deleted") }
+                                        .addOnFailureListener { e -> toast("Delete failed: ${e.localizedMessage}") }
+                                }.show()
+                        }
+                        teamList.addView(row)
+                        teamList.addView(View(this).apply { setBackgroundColor(Color.LTGRAY) },
+                            LinearLayout.LayoutParams(-1, dp(1)))
+                    }
+                }
+                .addOnFailureListener { e -> toast("Could not load teams: ${e.localizedMessage}") }
+        }
+
+        addButton(root, "CREATE TEAM") {
+            val name = teamInput.text.toString().trim()
+            if (name.isBlank()) toast("Enter team name")
+            else {
+                cloudDb.collection("teams").whereEqualTo("ownerUid", ownerUid).get()
+                    .addOnSuccessListener { snapshot ->
+                        if (snapshot.documents.any { it.getString("teamName")?.equals(name, true) == true }) {
+                            toast("Team already exists")
+                        } else {
+                            val data = hashMapOf<String, Any>(
+                                "ownerUid" to ownerUid,
+                                "teamName" to name,
+                                "playingXI" to emptyList<String>(),
+                                "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                            )
+                            cloudDb.collection("teams").add(data)
+                                .addOnSuccessListener { teamInput.setText(""); toast("Team created"); refreshTeams() }
+                                .addOnFailureListener { e -> toast("Create failed: ${e.localizedMessage}") }
+                        }
+                    }
+                    .addOnFailureListener { e -> toast("Could not check team: ${e.localizedMessage}") }
+            }
+        }
+        addButton(root, "BACK TO DASHBOARD") { showDashboard() }
+        setContentView(root)
+        refreshTeams()
+    }
+
+    private fun editPlayingXI(teamId: String, teamName: String, currentXI: List<String>, ownerUid: String) {
+        cloudDb.collection("players").whereEqualTo("ownerUid", ownerUid).get()
+            .addOnSuccessListener { snapshot ->
+                val available = snapshot.documents.mapNotNull { it.getString("playerName") }.distinct().sorted()
+                if (available.isEmpty()) {
+                    AlertDialog.Builder(this).setMessage("First add players in Players / Player Profiles.")
+                        .setPositiveButton("OK", null).show()
+                    return@addOnSuccessListener
+                }
+                val selected = available.map { currentXI.contains(it) }.toBooleanArray()
+                AlertDialog.Builder(this)
+                    .setTitle("$teamName - Select Playing XI (max 11)")
+                    .setMultiChoiceItems(available.toTypedArray(), selected) { _, which, checked ->
+                        if (checked && selected.count { it } > 11) {
+                            selected[which] = false
+                            (it as? AlertDialog)?.listView?.setItemChecked(which, false)
+                            toast("Playing XI maximum is 11 players")
+                        } else selected[which] = checked
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("SAVE XI") { _, _ ->
+                        val chosen = available.filterIndexed { index, _ -> selected[index] }
+                        cloudDb.collection("teams").document(teamId)
+                            .update("playingXI", chosen,
+                                "updatedAt", com.google.firebase.firestore.FieldValue.serverTimestamp())
+                            .addOnSuccessListener { toast("Playing XI saved: ${chosen.size} players"); showTeams() }
+                            .addOnFailureListener { e -> toast("Save XI failed: ${e.localizedMessage}") }
+                    }.show()
+            }
+            .addOnFailureListener { e -> toast("Could not load players: ${e.localizedMessage}") }
     }
 
     private fun showSchemeSetup() {
