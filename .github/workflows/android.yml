@@ -46,6 +46,17 @@ jobs:
           fi
           "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
 
+      - name: Export signing certificate fingerprints
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee signing-fingerprints.txt
+
+      - name: Upload signing fingerprints
+        uses: actions/upload-artifact@v4
+        with:
+          name: RCC-Signing-Fingerprints
+          path: signing-fingerprints.txt
+
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
