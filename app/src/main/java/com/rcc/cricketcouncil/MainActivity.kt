@@ -159,7 +159,7 @@ class MainActivity : Activity() {
         if (user == null) { showLogin(); return }
         root = newScreen(label("MY ACCOUNT", "मेरा अकाउंट"))
         root.addView(TextView(this).apply {
-            text = label("Mobile number: ${user.phoneNumber ?: "Not available"}\\nAccount ID: ${user.uid}", "मोबाइल नंबर: ${user.phoneNumber ?: "उपलब्ध नहीं"}\\nअकाउंट आईडी: ${user.uid}")
+            text = label("Mobile number: ${user.phoneNumber ?: "Not available"}\nAccount ID: ${user.uid}", "मोबाइल नंबर: ${user.phoneNumber ?: "उपलब्ध नहीं"}\nअकाउंट आईडी: ${user.uid}")
             textSize = 16f
             setTextColor(Color.DKGRAY)
             setPadding(0, dp(16), 0, dp(16))
@@ -977,22 +977,22 @@ class MainActivity : Activity() {
                 val ballsRemaining = (maxOvers * 6 - legalBalls).coerceAtLeast(0)
                 val requiredRunRate = if (ballsRemaining > 0) runsNeeded * 6.0 / ballsRemaining else 0.0
                 val requiredRateText = String.format(java.util.Locale.US, "%.2f", requiredRunRate)
-                runRateLabel.text = "CRR: $currentRateText   |   RRR: $requiredRateText\\nTarget: $target  |  Need: $runsNeeded runs"
+                runRateLabel.text = "CRR: $currentRateText   |   RRR: $requiredRateText\nTarget: $target  |  Need: $runsNeeded runs"
             } else {
                 runRateLabel.text = "Current Run Rate (CRR): $currentRateText" +
                     if (!isTest) "   |   Required Run Rate (RRR): —" else ""
             }
             totalsLabel.text = scores.mapIndexed { index, score ->
                 "Innings ${index + 1} (${battingTeam(index + 1)}): $score/${wicketsByInnings[index]}"
-            }.joinToString("\\n")
+            }.joinToString("\n")
             historyLabel.text = if (history.isEmpty()) "Ball history will appear here"
                 else "Ball history: " + history.joinToString("  ") { it.label }
             val a = batterFigure(striker)
             val b = batterFigure(nonStriker)
             val c = bowlerFigure(currentBowler)
-            playersStatsLabel.text = "BATSMEN\\n" + striker + "*  " + a[0] + " (" + a[1] + ")  |  4s " + a[2] + "  6s " + a[3] +
-                "\\n" + nonStriker + "  " + b[0] + " (" + b[1] + ")  |  4s " + b[2] + "  6s " + b[3] +
-                "\\nBOWLER\\n" + currentBowler + "  " + (c[1] / 6) + "." + (c[1] % 6) + " overs  |  " + c[0] + " runs  |  " + c[2] + " wickets"
+            playersStatsLabel.text = "BATSMEN\n" + striker + "*  " + a[0] + " (" + a[1] + ")  |  4s " + a[2] + "  6s " + a[3] +
+                "\n" + nonStriker + "  " + b[0] + " (" + b[1] + ")  |  4s " + b[2] + "  6s " + b[3] +
+                "\nBOWLER\n" + currentBowler + "  " + (c[1] / 6) + "." + (c[1] % 6) + " overs  |  " + c[0] + " runs  |  " + c[2] + " wickets"
         }
 
         fun finishMatch() {
@@ -1064,7 +1064,7 @@ class MainActivity : Activity() {
             })
         }
         val openingPlayersLabel = TextView(this).apply {
-            text = if (openingStriker.isNotBlank()) "Opening batters: $openingStriker*  |  $openingNonStriker\\nOpening bowler: $openingBowler" else ""
+            text = if (openingStriker.isNotBlank()) "Opening batters: $openingStriker*  |  $openingNonStriker\nOpening bowler: $openingBowler" else ""
             textSize = 15f
             setTextColor(Color.rgb(0, 90, 130))
             setPadding(0, dp(4), 0, dp(8))
