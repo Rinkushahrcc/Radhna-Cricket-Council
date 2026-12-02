@@ -143,32 +143,126 @@ class MainActivity : Activity() {
     }
 
     private fun showPlayers() {
-        loadPlayers()
-        root = newScreen("PLAYER REGISTER")
-        root.addView(TextView(this).apply { text = "Saved players: ${playerNames.size}"; textSize = 17f; setTextColor(Color.DKGRAY) })
-        val nameInput = EditText(this).apply { hint = "Enter player full name"; isSingleLine = true }
-        root.addView(nameInput)
-        addButton(root, "ADD PLAYER") {
-            val name = nameInput.text.toString().trim()
-            when {
-                name.isBlank() -> toast("Enter player name")
-                playerNames.any { it.equals(name, ignoreCase = true) } -> toast("Player already exists")
-                else -> { playerNames.add(name); savePlayers(); toast("$name added"); showPlayers() }
-            }
+        val user = auth.currentUser
+        if (user == null) {
+            showLogin()
+            return
         }
-        if (playerNames.isEmpty()) {
-            root.addView(TextView(this).apply { text = "No players added yet. Add your players above."; setTextColor(Color.DKGRAY) })
-        } else playerNames.sorted().forEach { name ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            row.addView(TextView(this).apply { text = name; textSize = 17f; setTextColor(Color.BLACK) }, LinearLayout.LayoutParams(0, dp(48), 1f))
-            row.addView(Button(this).apply {
-                text = "DELETE"; isAllCaps = false
-                setOnClickListener { AlertDialog.Builder(this@MainActivity).setMessage("Delete $name from player register?").setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ -> playerNames.remove(name); savePlayers(); showPlayers() }.show() }
-            })
-            root.addView(row)
+        val ownerUid = user.uid
+        root = newScreen("CLOUD PLAYER REGISTER")
+        root.addView(TextView(this).apply {
+            text = "Players are saved to your RCC account and sync across devices."
+            textSize = 14f
+            setTextColor(Color.DKGRAY)
+        })
+        val nameInput = EditText(this).apply {
+            hint = "Enter player full name"
+            isSingleLine = true
+        }
+        val countLabel = TextView(this).apply {
+            text = "Loading players..."
+            textSize = 16f
+            setTextColor(Color.DKGRAY)
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(nameInput)
+        root.addView(countLabel)
+        root.addView(listContainer)
+
+        fun refreshPlayers() {
+            cloudDb.collection("players")
+                .whereEqualTo("ownerUid", ownerUid)
+                .get()
+                .addOnSuccessListener { snapshot ->
+                    listContainer.removeAllViews()
+                    val docs = snapshot.documents.sortedBy {
+                        it.getString("playerName")?.lowercase() ?: ""
+                    }
+                    countLabel.text = "Saved players: ${docs.size}"
+                    if (docs.isEmpty()) {
+                        listContainer.addView(TextView(this).apply {
+                            text = "No players added yet. Add your first player above."
+                            setTextColor(Color.DKGRAY)
+                        })
+                    }
+                    docs.forEach { doc ->
+                        val playerName = doc.getString("playerName") ?: "Unnamed player"
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                        }
+                        row.addView(TextView(this).apply {
+                            text = playerName
+                            textSize = 17f
+                            setTextColor(Color.BLACK)
+                        }, LinearLayout.LayoutParams(0, dp(50), 1f))
+                        row.addView(Button(this).apply {
+                            text = "DELETE"
+                            isAllCaps = false
+                            setOnClickListener {
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setMessage("Delete $playerName from your RCC player register?")
+                                    .setNegativeButton("Cancel", null)
+                                    .setPositiveButton("Delete") { _, _ ->
+                                        doc.reference.delete()
+                                            .addOnSuccessListener {
+                                                toast("$playerName deleted")
+                                                refreshPlayers()
+                                            }
+                                            .addOnFailureListener { e ->
+                                                toast("Delete failed: ${e.localizedMessage}")
+                                            }
+                                    }.show()
+                            }
+                        })
+                        listContainer.addView(row)
+                    }
+                }
+                .addOnFailureListener { e ->
+                    countLabel.text = "Could not load players"
+                    toast("Cloud load failed: ${e.localizedMessage}")
+                }
+        }
+
+        addButton(root, "ADD PLAYER TO CLOUD") {
+            val name = nameInput.text.toString().trim()
+            if (name.isBlank()) {
+                toast("Enter player name")
+            } else {
+                cloudDb.collection("players")
+                    .whereEqualTo("ownerUid", ownerUid)
+                    .whereEqualTo("playerNameLower", name.lowercase())
+                    .get()
+                    .addOnSuccessListener { matches ->
+                        if (!matches.isEmpty) {
+                            toast("Player already exists")
+                        } else {
+                            val player = hashMapOf<String, Any>(
+                                "ownerUid" to ownerUid,
+                                "playerName" to name,
+                                "playerNameLower" to name.lowercase(),
+                                "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                            )
+                            cloudDb.collection("players").add(player)
+                                .addOnSuccessListener {
+                                    nameInput.setText("")
+                                    toast("$name saved to cloud")
+                                    refreshPlayers()
+                                }
+                                .addOnFailureListener { e ->
+                                    toast("Save failed: ${e.localizedMessage}")
+                                }
+                        }
+                    }
+                    .addOnFailureListener { e ->
+                        toast("Could not check duplicate: ${e.localizedMessage}")
+                    }
+            }
         }
         addButton(root, "BACK TO DASHBOARD") { showDashboard() }
         setContentView(root)
+        refreshPlayers()
     }
 
     private fun showSchemeSetup() {
