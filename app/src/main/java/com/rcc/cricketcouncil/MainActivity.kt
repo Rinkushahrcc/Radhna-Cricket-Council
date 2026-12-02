@@ -10,6 +10,17 @@ import android.widget.*
 
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
+    private val playerPrefs by lazy { getSharedPreferences("rcc_players", MODE_PRIVATE) }
+    private val playerNames = mutableSetOf<String>()
+
+    private fun loadPlayers() {
+        playerNames.clear()
+        playerNames.addAll(playerPrefs.getStringSet("names", emptySet()) ?: emptySet())
+    }
+
+    private fun savePlayers() {
+        playerPrefs.edit().putStringSet("names", playerNames.toSet()).apply()
+    }
 
     private data class BallEvent(
         val label: String,
@@ -23,6 +34,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        loadPlayers()
         showLogin()
     }
 
@@ -77,18 +89,43 @@ class MainActivity : Activity() {
         addButton(root, "SCHEME MATCH") { showSchemeSetup() }
         addButton(root, "LIMITED OVER MATCH") { showTeamMatchSetup(false) }
         addButton(root, "TEST MATCH") { showTeamMatchSetup(true) }
-        listOf(
-            "PLAYER PROFILES & STATS",
-            "TOURNAMENTS & RANKINGS",
-            "SETTINGS"
-        ).forEach { item ->
-            addButton(root, item) { toast("$item - Coming soon") }
-        }
+        addButton(root, "PLAYERS / PLAYER PROFILES") { showPlayers() }
+        addButton(root, "TOURNAMENTS & RANKINGS") { toast("Tournament module is planned") }
+        addButton(root, "SETTINGS") { toast("Settings module is planned") }
         setContentView(root)
     }
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showPlayers() {
+        loadPlayers()
+        root = newScreen("PLAYER REGISTER")
+        root.addView(TextView(this).apply { text = "Saved players: ${playerNames.size}"; textSize = 17f; setTextColor(Color.DKGRAY) })
+        val nameInput = EditText(this).apply { hint = "Enter player full name"; isSingleLine = true }
+        root.addView(nameInput)
+        addButton(root, "ADD PLAYER") {
+            val name = nameInput.text.toString().trim()
+            when {
+                name.isBlank() -> toast("Enter player name")
+                playerNames.any { it.equals(name, ignoreCase = true) } -> toast("Player already exists")
+                else -> { playerNames.add(name); savePlayers(); toast("$name added"); showPlayers() }
+            }
+        }
+        if (playerNames.isEmpty()) {
+            root.addView(TextView(this).apply { text = "No players added yet. Add your players above."; setTextColor(Color.DKGRAY) })
+        } else playerNames.sorted().forEach { name ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(this).apply { text = name; textSize = 17f; setTextColor(Color.BLACK) }, LinearLayout.LayoutParams(0, dp(48), 1f))
+            row.addView(Button(this).apply {
+                text = "DELETE"; isAllCaps = false
+                setOnClickListener { AlertDialog.Builder(this@MainActivity).setMessage("Delete $name from player register?").setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ -> playerNames.remove(name); savePlayers(); showPlayers() }.show() }
+            })
+            root.addView(row)
+        }
+        addButton(root, "BACK TO DASHBOARD") { showDashboard() }
+        setContentView(root)
     }
 
     private fun showSchemeSetup() {
