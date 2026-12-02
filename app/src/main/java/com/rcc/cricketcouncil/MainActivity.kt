@@ -7,9 +7,21 @@ import android.graphics.Color
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthOptions
+import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.FirebaseException
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
+    private lateinit var auth: FirebaseAuth
+    private val cloudDb by lazy { FirebaseFirestore.getInstance() }
+    private var verificationId: String? = null
+    private var pendingPhoneNumber: String = ""
     private val playerPrefs by lazy { getSharedPreferences("rcc_players", MODE_PRIVATE) }
     private val playerNames = mutableSetOf<String>()
 
@@ -34,8 +46,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        auth = FirebaseAuth.getInstance()
         loadPlayers()
-        showLogin()
+        if (auth.currentUser != null) showDashboard() else showLogin()
     }
 
     private fun newScreen(titleText: String): LinearLayout {
