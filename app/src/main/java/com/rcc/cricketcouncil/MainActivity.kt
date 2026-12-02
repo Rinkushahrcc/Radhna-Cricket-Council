@@ -662,6 +662,11 @@ class MainActivity : Activity() {
                     playerSelectors.removeAllViews()
                     val first = selectedTeam(teamOne)
                     val second = selectedTeam(teamTwo)
+                    val previousToss = tossWinner.selectedItem?.toString()
+                    val tossChoices = listOf(first.second, second.second).distinct()
+                    tossWinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, tossChoices)
+                    val tossIndex = tossChoices.indexOf(previousToss).takeIf { it >= 0 } ?: 0
+                    tossWinner.setSelection(tossIndex, false)
                     if (first.first == second.first) {
                         playerSelectors.addView(TextView(this).apply {
                             text = "Please select two different teams."; setTextColor(Color.RED)
