@@ -35,10 +35,11 @@ class MainActivity : Activity() {
     }
 
     private data class BallEvent(
-        val label: String,
-        val runs: Int,
-        val wickets: Int,
-        val legalBalls: Int
+        val label: String, val runs: Int, val wickets: Int, val legalBalls: Int,
+        val batterName: String = "", val bowlerName: String = "",
+        val batterRuns: Int = 0, val facedBall: Boolean = false,
+        val bowlerRuns: Int = 0, val bowlerWickets: Int = 0,
+        val swappedStrike: Boolean = false
     )
 
     private fun dp(value: Int): Int =
@@ -767,6 +768,13 @@ class MainActivity : Activity() {
         var legalBalls = 0
         var finished = false
         val history = mutableListOf<BallEvent>()
+        var striker = openingStriker.ifBlank { "Batter 1" }
+        var nonStriker = openingNonStriker.ifBlank { "Batter 2" }
+        var currentBowler = openingBowler.ifBlank { "Bowler 1" }
+        val battingFigures = linkedMapOf<String, MutableList<Int>>()
+        val bowlingFigures = linkedMapOf<String, MutableList<Int>>()
+        fun batterFigure(name: String) = battingFigures.getOrPut(name) { mutableListOf(0, 0, 0, 0) }
+        fun bowlerFigure(name: String) = bowlingFigures.getOrPut(name) { mutableListOf(0, 0, 0) }
         val battingTeam: (Int) -> String = { n -> if (n % 2 == 1) teamA else teamB }
         val bowlingTeam: (Int) -> String = { n -> if (n % 2 == 1) teamB else teamA }
 
@@ -795,6 +803,11 @@ class MainActivity : Activity() {
         val totalsLabel = TextView(this).apply {
             textSize = 15f
             setTextColor(Color.DKGRAY)
+        }
+        val playersStatsLabel = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.rgb(23, 37, 54))
+            setPadding(0, dp(8), 0, dp(8))
         }
         val resultLabel = TextView(this).apply {
             textSize = 20f
@@ -835,6 +848,12 @@ class MainActivity : Activity() {
             }.joinToString("\\n")
             historyLabel.text = if (history.isEmpty()) "Ball history will appear here"
                 else "Ball history: " + history.joinToString("  ") { it.label }
+            val a = batterFigure(striker)
+            val b = batterFigure(nonStriker)
+            val c = bowlerFigure(currentBowler)
+            playersStatsLabel.text = "BATSMEN\\n" + striker + "*  " + a[0] + " (" + a[1] + ")  |  4s " + a[2] + "  6s " + a[3] +
+                "\\n" + nonStriker + "  " + b[0] + " (" + b[1] + ")  |  4s " + b[2] + "  6s " + b[3] +
+                "\\nBOWLER\\n" + currentBowler + "  " + (c[1] / 6) + "." + (c[1] % 6) + " overs  |  " + c[0] + " runs  |  " + c[2] + " wickets"
         }
 
         fun finishMatch() {
@@ -870,10 +889,26 @@ class MainActivity : Activity() {
         fun record(label: String, addRuns: Int, legal: Boolean, wicket: Boolean = false) {
             if (finished) return
             if (wickets >= 10 || (!isTest && legalBalls >= maxOvers * 6)) return
-            history.add(BallEvent(label, addRuns, if (wicket) 1 else 0, if (legal) 1 else 0))
+            val batRuns = if (label.startsWith("Wd") || label.startsWith("Nb") || label.startsWith("B") || label.startsWith("Lb") || wicket) 0 else addRuns
+            val bowlRuns = if (label.startsWith("B") || label.startsWith("Lb")) 0 else addRuns
+            val faced = !label.startsWith("Wd")
+            val batter = batterFigure(striker)
+            val bowler = bowlerFigure(currentBowler)
+            val overEnds = legal && (legalBalls + 1) % 6 == 0
+            val oddRuns = addRuns % 2 == 1
+            history.add(BallEvent(label, addRuns, if (wicket) 1 else 0, if (legal) 1 else 0,
+                striker, currentBowler, batRuns, faced, bowlRuns, if (wicket) 1 else 0, oddRuns xor overEnds))
             runs += addRuns
-            if (wicket) wickets++
-            if (legal) legalBalls++
+            batter[0] += batRuns
+            if (faced) batter[1]++
+            if (batRuns == 4) batter[2]++
+            if (batRuns == 6) batter[3]++
+            bowler[0] += bowlRuns
+            if (legal) bowler[1]++
+            if (wicket) { wickets++; bowler[2]++ }
+            if (oddRuns) { val t = striker; striker = nonStriker; nonStriker = t }
+            if (overEnds) { val t = striker; striker = nonStriker; nonStriker = t }
+            if (wicket) toast("Wicket! Change striker to incoming batter.")
             updateScore()
             if (wickets >= 10 || (!isTest && legalBalls >= maxOvers * 6)) {
                 endInnings()
@@ -900,6 +935,19 @@ class MainActivity : Activity() {
         root.addView(oversLabel)
         root.addView(runRateLabel)
         root.addView(totalsLabel)
+        root.addView(playersStatsLabel)
+        addButton(controls, "CHANGE STRIKER") {
+            val input = EditText(this).apply { hint = "Incoming batter name"; setText(striker) }
+            AlertDialog.Builder(this).setTitle("Set striker").setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save") { _, _ -> if (input.text.toString().trim().isNotEmpty()) { striker = input.text.toString().trim(); batterFigure(striker); updateScore() } }.show()
+        }
+        addButton(controls, "CHANGE BOWLER") {
+            val input = EditText(this).apply { hint = "Bowler name"; setText(currentBowler) }
+            AlertDialog.Builder(this).setTitle("Set bowler").setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save") { _, _ -> if (input.text.toString().trim().isNotEmpty()) { currentBowler = input.text.toString().trim(); bowlerFigure(currentBowler); updateScore() } }.show()
+        }
         val runRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(0, 1, 2, 3, 4, 6).forEach { value ->
             runRow.addView(Button(this).apply {
@@ -928,6 +976,20 @@ class MainActivity : Activity() {
                 runs = (runs - last.runs).coerceAtLeast(0)
                 wickets = (wickets - last.wickets).coerceAtLeast(0)
                 legalBalls = (legalBalls - last.legalBalls).coerceAtLeast(0)
+                if (last.batterName.isNotBlank()) {
+                    val b = batterFigure(last.batterName)
+                    b[0] = (b[0] - last.batterRuns).coerceAtLeast(0)
+                    if (last.facedBall) b[1] = (b[1] - 1).coerceAtLeast(0)
+                    if (last.batterRuns == 4) b[2] = (b[2] - 1).coerceAtLeast(0)
+                    if (last.batterRuns == 6) b[3] = (b[3] - 1).coerceAtLeast(0)
+                }
+                if (last.bowlerName.isNotBlank()) {
+                    val b = bowlerFigure(last.bowlerName)
+                    b[0] = (b[0] - last.bowlerRuns).coerceAtLeast(0)
+                    b[1] = (b[1] - last.legalBalls).coerceAtLeast(0)
+                    b[2] = (b[2] - last.bowlerWickets).coerceAtLeast(0)
+                }
+                if (last.swappedStrike) { val t = striker; striker = nonStriker; nonStriker = t }
                 updateScore()
             } else toast("No ball to undo")
         }
