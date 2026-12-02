@@ -232,10 +232,9 @@ class MainActivity : Activity() {
             } else {
                 cloudDb.collection("players")
                     .whereEqualTo("ownerUid", ownerUid)
-                    .whereEqualTo("playerNameLower", name.lowercase())
                     .get()
                     .addOnSuccessListener { matches ->
-                        if (!matches.isEmpty) {
+                        if (matches.documents.any { it.getString("playerNameLower") == name.lowercase() }) {
                             toast("Player already exists")
                         } else {
                             val player = hashMapOf<String, Any>(
