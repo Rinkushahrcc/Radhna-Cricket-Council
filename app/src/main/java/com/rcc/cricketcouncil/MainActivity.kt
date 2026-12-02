@@ -712,7 +712,7 @@ class MainActivity : Activity() {
                         val orderedB = if (orderedA == teamAName) teamBName else teamAName
                         val summary = "Toss: $tossTeam chose to ${if (tossDecision.selectedItemPosition == 0) "bat" else "bowl"} | " +
                             "Opening: ${striker.selectedItem} & ${nonStriker.selectedItem} | Bowler: ${bowler.selectedItem}"
-                        showTeamMatchScoring(orderedA, orderedB, isTest, overs ?: 0, summary)
+                        showTeamMatchScoring(orderedA, orderedB, isTest, overs ?: 0, summary, striker.selectedItem.toString(), nonStriker.selectedItem.toString(), bowler.selectedItem.toString())
                     }
                 }
                 val teamChange = object : android.widget.AdapterView.OnItemSelectedListener {
@@ -733,7 +733,7 @@ class MainActivity : Activity() {
             }
     }
 
-    private fun showTeamMatchScoring(teamA: String, teamB: String, isTest: Boolean, maxOvers: Int, setupSummary: String = "") {
+    private fun showTeamMatchScoring(teamA: String, teamB: String, isTest: Boolean, maxOvers: Int, setupSummary: String = "", openingStriker: String = "", openingNonStriker: String = "", openingBowler: String = "") {
         val inningsCount = if (isTest) 4 else 2
         val scores = mutableListOf<Int>()
         val wicketsByInnings = mutableListOf<Int>()
@@ -857,6 +857,21 @@ class MainActivity : Activity() {
         }
 
         root.addView(inningsLabel)
+        if (setupSummary.isNotBlank()) {
+            root.addView(TextView(this).apply {
+                text = setupSummary
+                textSize = 13f
+                setTextColor(Color.DKGRAY)
+                setPadding(0, dp(4), 0, dp(8))
+            })
+        }
+        val openingPlayersLabel = TextView(this).apply {
+            text = if (openingStriker.isNotBlank()) "Opening batters: $openingStriker*  |  $openingNonStriker\\nOpening bowler: $openingBowler" else ""
+            textSize = 15f
+            setTextColor(Color.rgb(0, 90, 130))
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        root.addView(openingPlayersLabel)
         root.addView(scoreLabel)
         root.addView(oversLabel)
         root.addView(runRateLabel)
