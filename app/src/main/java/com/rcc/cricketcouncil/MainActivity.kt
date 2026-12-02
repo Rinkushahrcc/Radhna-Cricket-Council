@@ -596,41 +596,139 @@ class MainActivity : Activity() {
     }
 
     private fun showTeamMatchSetup(isTest: Boolean) {
-        val title = if (isTest) "TEST MATCH SETUP" else "LIMITED OVER MATCH SETUP"
-        root = newScreen(title)
-        val teamAInput = EditText(this).apply {
-            hint = "Team 1 name"
-            isSingleLine = true
+        val user = auth.currentUser
+        if (user == null) { showLogin(); return }
+        root = newScreen(if (isTest) "TEST MATCH SETUP" else "LIMITED OVER MATCH SETUP")
+        val status = TextView(this).apply {
+            text = "Loading your saved teams..."
+            textSize = 15f
+            setTextColor(Color.DKGRAY)
         }
-        val teamBInput = EditText(this).apply {
-            hint = "Team 2 name"
-            isSingleLine = true
-        }
-        val oversInput = EditText(this).apply {
-            hint = "Overs per innings (e.g. 20)"
-            inputType = 2
-        }
-        root.addView(teamAInput)
-        root.addView(teamBInput)
-        if (!isTest) root.addView(oversInput)
-        addButton(root, if (isTest) "START TEST MATCH" else "START LIMITED OVER MATCH") {
-            val teamA = teamAInput.text.toString().trim()
-            val teamB = teamBInput.text.toString().trim()
-            val overs = if (isTest) 0 else oversInput.text.toString().toIntOrNull()
-            when {
-                teamA.isBlank() -> toast("Enter Team 1 name")
-                teamB.isBlank() -> toast("Enter Team 2 name")
-                teamA.equals(teamB, ignoreCase = true) -> toast("Enter two different team names")
-                !isTest && (overs == null || overs !in 1..50) ->
-                    toast("Overs must be between 1 and 50")
-                else -> showTeamMatchScoring(teamA, teamB, isTest, overs ?: 0)
-            }
-        }
+        root.addView(status)
+        val setupArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(setupArea)
         addButton(root, "BACK TO DASHBOARD") { showDashboard() }
         setContentView(root)
+
+        cloudDb.collection("teams").whereEqualTo("ownerUid", user.uid).get()
+            .addOnSuccessListener { snapshot ->
+                val teams = snapshot.documents.map { doc ->
+                    Triple(doc.id, doc.getString("teamName") ?: "Unnamed", doc.get("playingXI") as? List<*> ?: emptyList<Any>())
+                }.filter { it.third.isNotEmpty() }.sortedBy { it.second.lowercase() }
+                setupArea.removeAllViews()
+                if (teams.size < 2) {
+                    status.text = "At least 2 saved teams with Playing XI are required."
+                    setupArea.addView(TextView(this).apply {
+                        text = "Go to TEAMS & PLAYING XI, create two teams and select their players. Each team should have its Playing XI saved."
+                        setTextColor(Color.DKGRAY)
+                    })
+                    return@addOnSuccessListener
+                }
+                status.text = "Select teams, toss and opening players."
+                fun addLabel(textValue: String) {
+                    setupArea.addView(TextView(this).apply {
+                        text = textValue; textSize = 15f; setTextColor(Color.DKGRAY)
+                        setPadding(0, dp(8), 0, dp(2))
+                    })
+                }
+                fun spinner(items: List<String>): Spinner {
+                    val view = Spinner(this)
+                    view.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
+                    setupArea.addView(view)
+                    return view
+                }
+                val teamNames = teams.map { it.second }
+                addLabel("Team 1")
+                val teamOne = spinner(teamNames)
+                addLabel("Team 2")
+                val teamTwo = spinner(teamNames)
+                addLabel("Overs per innings (Limited Over only)")
+                val oversInput = EditText(this).apply { hint = "20"; inputType = 2; setText(if (isTest) "" else "20") }
+                if (!isTest) setupArea.addView(oversInput)
+                addLabel("Toss won by")
+                val tossWinner = spinner(teamNames.take(2))
+                addLabel("Toss decision")
+                val tossDecision = spinner(listOf("Bat first", "Bowl first"))
+                val playerSelectors = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                setupArea.addView(playerSelectors)
+                val startButton = Button(this).apply {
+                    text = if (isTest) "START TEST MATCH" else "START LIMITED OVER MATCH"
+                    isAllCaps = false
+                }
+                setupArea.addView(startButton)
+
+                fun selectedTeam(sp: Spinner) = teams.first { it.second == sp.selectedItem.toString() }
+                fun refreshPlayerSelectors() {
+                    playerSelectors.removeAllViews()
+                    val first = selectedTeam(teamOne)
+                    val second = selectedTeam(teamTwo)
+                    if (first.first == second.first) {
+                        playerSelectors.addView(TextView(this).apply {
+                            text = "Please select two different teams."; setTextColor(Color.RED)
+                        })
+                        return
+                    }
+                    val firstXI = first.third.mapNotNull { it as? String }
+                    val secondXI = second.third.mapNotNull { it as? String }
+                    val battingXI = if (tossWinner.selectedItem.toString() == first.second) {
+                        if (tossDecision.selectedItemPosition == 0) firstXI else secondXI
+                    } else {
+                        if (tossDecision.selectedItemPosition == 0) secondXI else firstXI
+                    }
+                    val bowlingXI = if (battingXI == firstXI) secondXI else firstXI
+                    fun addPlayerSpinner(label: String, choices: List<String>): Spinner {
+                        playerSelectors.addView(TextView(this).apply {
+                            text = label; setTextColor(Color.DKGRAY); setPadding(0, dp(6), 0, 0)
+                        })
+                        val sp = Spinner(this)
+                        sp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, choices)
+                        playerSelectors.addView(sp)
+                        return sp
+                    }
+                    if (battingXI.isEmpty() || bowlingXI.isEmpty()) return
+                    val striker = addPlayerSpinner("Opening striker", battingXI)
+                    val nonStrikerChoices = battingXI.filter { it != striker.selectedItem?.toString() }
+                    val nonStriker = addPlayerSpinner("Opening non-striker", nonStrikerChoices.ifEmpty { battingXI })
+                    val bowler = addPlayerSpinner("Opening bowler", bowlingXI)
+                    startButton.setOnClickListener {
+                        val teamAName = first.second
+                        val teamBName = second.second
+                        val overs = if (isTest) 0 else oversInput.text.toString().toIntOrNull()
+                        if (!isTest && (overs == null || overs !in 1..50)) {
+                            toast("Overs must be between 1 and 50"); return@setOnClickListener
+                        }
+                        if (striker.selectedItem.toString() == nonStriker.selectedItem.toString()) {
+                            toast("Select two different opening batters"); return@setOnClickListener
+                        }
+                        val tossTeam = tossWinner.selectedItem.toString()
+                        val battingFirst = if (tossDecision.selectedItemPosition == 0) tossTeam else
+                            if (tossTeam == teamAName) teamBName else teamAName
+                        val orderedA = if (battingFirst == teamAName) teamAName else teamBName
+                        val orderedB = if (orderedA == teamAName) teamBName else teamAName
+                        val summary = "Toss: $tossTeam chose to ${if (tossDecision.selectedItemPosition == 0) "bat" else "bowl"} | " +
+                            "Opening: ${striker.selectedItem} & ${nonStriker.selectedItem} | Bowler: ${bowler.selectedItem}"
+                        showTeamMatchScoring(orderedA, orderedB, isTest, overs ?: 0, summary)
+                    }
+                }
+                val teamChange = object : android.widget.AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                    override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        refreshPlayerSelectors()
+                    }
+                }
+                teamOne.onItemSelectedListener = teamChange
+                teamTwo.onItemSelectedListener = teamChange
+                tossWinner.onItemSelectedListener = teamChange
+                tossDecision.onItemSelectedListener = teamChange
+                refreshPlayerSelectors()
+            }
+            .addOnFailureListener { e ->
+                status.text = "Could not load saved teams."
+                toast("Team load failed: ${e.localizedMessage}")
+            }
     }
 
-    private fun showTeamMatchScoring(teamA: String, teamB: String, isTest: Boolean, maxOvers: Int) {
+    private fun showTeamMatchScoring(teamA: String, teamB: String, isTest: Boolean, maxOvers: Int, setupSummary: String = "") {
         val inningsCount = if (isTest) 4 else 2
         val scores = mutableListOf<Int>()
         val wicketsByInnings = mutableListOf<Int>()
