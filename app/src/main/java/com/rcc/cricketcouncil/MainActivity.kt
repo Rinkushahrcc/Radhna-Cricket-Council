@@ -114,7 +114,13 @@ class MainActivity : Activity() {
     private fun requestPhoneOtp(phone: String) {
         val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
             override fun onVerificationCompleted(credential: PhoneAuthCredential) { completePhoneLogin(credential) }
-            override fun onVerificationFailed(e: FirebaseException) { toast("OTP failed: " + (e.localizedMessage ?: "Please try again")) }
+            override fun onVerificationFailed(e: FirebaseException) {
+                val authError = e as? com.google.firebase.auth.FirebaseAuthException
+                val errorCode = authError?.errorCode ?: e.javaClass.simpleName
+                val message = e.localizedMessage ?: "Please try again"
+                android.util.Log.e("RCC_PHONE_AUTH", "Phone verification failed [$errorCode]", e)
+                Toast.makeText(this@MainActivity, "OTP failed [$errorCode]: $message", Toast.LENGTH_LONG).show()
+            }
             override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) { verificationId = id; toast("OTP sent. Check your SMS.") }
         }
         val options = PhoneAuthOptions.newBuilder(auth).setPhoneNumber(phone).setTimeout(60L, TimeUnit.SECONDS).setActivity(this).setCallbacks(callbacks).build()
