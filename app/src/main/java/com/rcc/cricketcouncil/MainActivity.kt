@@ -652,8 +652,14 @@ class MainActivity : Activity() {
         var finished = false
         val history = mutableListOf<BallEvent>()
 
-        root = newScreen("SCHEME MATCH")
+        root = newScreen("SCHEME MATCH - PRACTICE")
 
+        root.addView(TextView(this).apply {
+            text = "PRACTICE MATCH - Stats will not count in Limited Over or Test profiles."
+            textSize = 14f
+            setTextColor(Color.rgb(150, 70, 20))
+            setPadding(0, dp(6), 0, dp(8))
+        })
         root.addView(TextView(this).apply {
             text = "Batsman: $player"
             textSize = 18f
@@ -854,6 +860,10 @@ class MainActivity : Activity() {
                 }
                 val scorecard = hashMapOf<String, Any>(
                     "matchType" to "SCHEME_MATCH",
+                    "matchCategory" to "PRACTICE",
+                    "statsScope" to "SCHEME_PRACTICE",
+                    "practiceOnly" to true,
+                    "countsTowardOfficialStats" to false,
                     "batsman" to player,
                     "bowler" to bowler,
                     "targetRuns" to target,
