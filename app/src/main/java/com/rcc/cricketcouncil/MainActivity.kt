@@ -367,14 +367,14 @@ class MainActivity : Activity() {
         val thread = cloudDb.collection("chats").document(chatId)
         thread.set(mapOf("participants" to ids, "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
         root = newScreen("CHAT: $otherName")
-        val messages = TextView(this).apply {
+        val messageList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val messageScroll = ScrollView(this).apply { addView(messageList) }
+        messageList.addView(TextView(this).apply {
             text = "Loading messages..."
             textSize = 14f
             setTextColor(Color.DKGRAY)
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        root.addView(ScrollView(this).apply { addView(messages) },
-            LinearLayout.LayoutParams(-1, 0, 1f))
+        })
+        root.addView(messageScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val input = EditText(this).apply { hint = "Write a message"; minLines = 1; maxLines = 4 }
         root.addView(input)
         addButton(root, "SEND TEXT") {
@@ -420,14 +420,41 @@ class MainActivity : Activity() {
         setContentView(root)
         thread.collection("messages").orderBy("createdAt").limitToLast(100)
             .addSnapshotListener(this) { snapshot, error ->
-                if (error != null) { messages.text = "Could not load messages"; return@addSnapshotListener }
-                val lines = snapshot?.documents.orEmpty().map { doc ->
+                if (error != null) {
+                    messageList.removeAllViews()
+                    messageList.addView(TextView(this).apply { text = "Could not load messages"; setTextColor(Color.RED) })
+                    return@addSnapshotListener
+                }
+                messageList.removeAllViews()
+                val docs = snapshot?.documents.orEmpty()
+                if (docs.isEmpty()) messageList.addView(TextView(this).apply {
+                    text = "No messages yet. Say hello!"
+                    setTextColor(Color.DKGRAY)
+                })
+                docs.forEach { doc ->
                     val sender = if (doc.getString("senderUid") == user.uid) "You" else otherName
                     val text = doc.getString("text").orEmpty()
                     val photo = doc.getString("photoUrl").orEmpty()
-                    "$sender: " + (if (photo.isNotBlank()) "[Photo] " else "") + text
+                    messageList.addView(TextView(this).apply {
+                        this.text = "$sender: $text"
+                        textSize = 14f
+                        setTextColor(Color.DKGRAY)
+                        setPadding(dp(4), dp(8), dp(4), dp(4))
+                    })
+                    if (photo.isNotBlank()) {
+                        val image = ImageView(this).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(180), dp(180))
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                        }
+                        messageList.addView(image)
+                        FirebaseStorage.getInstance().getReferenceFromUrl(photo).getBytes(3L * 1024L * 1024L)
+                            .addOnSuccessListener { bytes ->
+                                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                if (bitmap != null) image.setImageBitmap(bitmap)
+                            }
+                    }
                 }
-                messages.text = if (lines.isEmpty()) "No messages yet. Say hello!" else lines.joinToString("\n\n")
+                messageScroll.post { messageScroll.fullScroll(View.FOCUS_DOWN) }
             }
     }
 
