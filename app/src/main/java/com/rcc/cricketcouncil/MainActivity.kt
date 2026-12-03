@@ -163,6 +163,31 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun deleteMedia(key: String, onComplete: () -> Unit) {
+        val user = auth.currentUser ?: return showLogin()
+        otpExecutor.execute {
+            try {
+                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(true)).token
+                    ?: throw IllegalStateException("Login session expired")
+                val conn = (URL("$otpApiBaseUrl/media/delete").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 15000; readTimeout = 20000; doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                conn.outputStream.use {
+                    it.write(JSONObject().put("key", key).toString().toByteArray(Charsets.UTF_8))
+                }
+                val status = conn.responseCode
+                if (status !in 200..299) throw IllegalStateException("Could not delete stored image")
+                conn.inputStream.close()
+                conn.disconnect()
+                runOnUiThread { onComplete() }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Photo delete failed: ${e.localizedMessage ?: "Please try again"}") }
+            }
+        }
+    }
+
     private fun downloadMedia(key: String, target: ImageView) {
         val user = auth.currentUser ?: return
         otpExecutor.execute {
@@ -772,14 +797,21 @@ class MainActivity : Activity() {
             startActivityForResult(intent, profilePhotoRequestCode)
         }
         addButton(accountScreen, "REMOVE PROFILE PHOTO") {
-            cloudDb.collection("users").document(user.uid)
-                .set(mapOf("photoKey" to "", "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
-                .addOnSuccessListener {
-                    photoView.setImageDrawable(null)
-                    syncPublicProfile()
-                    toast("Profile photo removed")
+            cloudDb.collection("users").document(user.uid).get().addOnSuccessListener { profile ->
+                val oldKey = profile.getString("photoKey").orEmpty()
+                val clearProfile = {
+                    cloudDb.collection("users").document(user.uid)
+                        .set(mapOf("photoKey" to "", "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
+                        .addOnSuccessListener {
+                            photoView.setImageDrawable(null)
+                            syncPublicProfile()
+                            toast("Profile photo removed")
+                        }
+                        .addOnFailureListener { e -> toast("Could not remove photo: ${e.localizedMessage}") }
                 }
-                .addOnFailureListener { e -> toast("Could not remove photo: ${e.localizedMessage}") }
+                if (oldKey.isBlank()) clearProfile()
+                else deleteMedia(oldKey, clearProfile)
+            }.addOnFailureListener { e -> toast("Could not read profile photo: ${e.localizedMessage}") }
         }
         val phoneSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         accountScreen.addView(phoneSection)
