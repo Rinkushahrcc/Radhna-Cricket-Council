@@ -410,6 +410,11 @@ class MainActivity : Activity() {
                             setTextColor(Color.BLACK)
                         }, LinearLayout.LayoutParams(0, dp(50), 1f))
                         row.addView(Button(this).apply {
+                            text = "STATS"
+                            isAllCaps = false
+                            setOnClickListener { showPlayerStats(playerName) }
+                        })
+                        row.addView(Button(this).apply {
                             text = "DELETE"
                             isAllCaps = false
                             setOnClickListener {
@@ -476,6 +481,54 @@ class MainActivity : Activity() {
         refreshPlayers()
     }
 
+    private fun showPlayerStats(playerName: String) {
+        val user = auth.currentUser ?: return showLogin()
+        root = newScreen("PLAYER STATS - $playerName")
+        val details = TextView(this).apply {
+            text = "Loading records..."
+            textSize = 15f
+            setTextColor(Color.DKGRAY)
+            setPadding(0, dp(14), 0, dp(14))
+        }
+        root.addView(details)
+        addButton(root, "BACK TO PLAYERS") { showPlayers() }
+        setContentView(root)
+        cloudDb.collection("matches").whereEqualTo("ownerUid", user.uid).get()
+            .addOnSuccessListener { snapshot ->
+                val all = snapshot.documents
+                val scheme = all.filter { it.getString("matchType") == "SCHEME_MATCH" && it.getString("batsman").equals(playerName, true) }
+                val schemeRuns = scheme.sumOf { it.getLong("runs")?.toInt() ?: 0 }
+                val schemeWins = scheme.count { (it.getString("result") ?: "").contains("WIN", true) }
+                fun batting(type: String): String {
+                    var innings = 0; var runs = 0; var balls = 0; var fours = 0; var sixes = 0
+                    all.filter { it.getString("matchType") == type }.forEach { doc ->
+                        val map = doc.get("battingFigures") as? Map<*, *> ?: return@forEach
+                        val row = map[playerName] as? List<*> ?: return@forEach
+                        innings++
+                        runs += (row.getOrNull(0) as? Number)?.toInt() ?: 0
+                        balls += (row.getOrNull(1) as? Number)?.toInt() ?: 0
+                        fours += (row.getOrNull(2) as? Number)?.toInt() ?: 0
+                        sixes += (row.getOrNull(3) as? Number)?.toInt() ?: 0
+                    }
+                    return "Innings: $innings | Runs: $runs | Balls: $balls | 4s: $fours | 6s: $sixes"
+                }
+                fun bowling(type: String): String {
+                    var wickets = 0; var conceded = 0; var balls = 0
+                    all.filter { it.getString("matchType") == type }.forEach { doc ->
+                        val map = doc.get("bowlingFigures") as? Map<*, *> ?: return@forEach
+                        val row = map[playerName] as? List<*> ?: return@forEach
+                        conceded += (row.getOrNull(0) as? Number)?.toInt() ?: 0
+                        balls += (row.getOrNull(1) as? Number)?.toInt() ?: 0
+                        wickets += (row.getOrNull(2) as? Number)?.toInt() ?: 0
+                    }
+                    return "Wickets: $wickets | Runs conceded: $conceded | Overs: ${balls / 6}.${balls % 6}"
+                }
+                val limited = all.count { it.getString("matchType") == "LIMITED_OVER_MATCH" }
+                val tests = all.count { it.getString("matchType") == "TEST_MATCH" }
+                details.text = "SCHEME PRACTICE STATS\\nMatches: ${scheme.size} | Runs: $schemeRuns | Wins: $schemeWins\\n\\nLIMITED OVER CAREER\\nMatches saved: $limited\\nBatting: ${batting("LIMITED_OVER_MATCH")}\\nBowling: ${bowling("LIMITED_OVER_MATCH")}\\n\\nTEST MATCH CAREER\\nMatches saved: $tests\\nBatting: ${batting("TEST_MATCH")}\\nBowling: ${bowling("TEST_MATCH")}\\n\\nLimited Over/Test totals include only their own match type."
+            }
+            .addOnFailureListener { e -> details.text = "Could not load stats: ${e.localizedMessage}" }
+    }
     private fun showTeams() {
         val user = auth.currentUser
         if (user == null) { showLogin(); return }
