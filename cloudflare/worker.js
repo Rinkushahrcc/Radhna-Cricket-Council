@@ -1,0 +1,192 @@
+const MINI = "https://api.minimoth.dev";
+const GOOGLE_OAUTH = "https://oauth2.googleapis.com/token";
+const FIREBASE_LOOKUP = "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
+const FIRESTORE = "https://firestore.googleapis.com/v1";
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+function b64url(bytes) {
+  let s = "";
+  for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+  return btoa(s).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+function b64urlText(value) {
+  return b64url(new TextEncoder().encode(value));
+}
+async function sha256(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+function pemToDer(pem) {
+  const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
+  const raw = atob(body);
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+async function signJwt(claims, privateKeyPem) {
+  const header = b64urlText(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const payload = b64urlText(JSON.stringify(claims));
+  const input = new TextEncoder().encode(header + "." + payload);
+  const key = await crypto.subtle.importKey(
+    "pkcs8", pemToDer(privateKeyPem),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]
+  );
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, input);
+  return header + "." + payload + "." + b64url(signature);
+}
+async function googleAccessToken(env, scopes) {
+  const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  const now = Math.floor(Date.now() / 1000);
+  const assertion = await signJwt({
+    iss: sa.client_email,
+    scope: scopes.join(" "),
+    aud: GOOGLE_OAUTH,
+    iat: now,
+    exp: now + 3600
+  }, sa.private_key);
+  const body = new URLSearchParams({
+    grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+    assertion
+  });
+  const response = await fetch(GOOGLE_OAUTH, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body
+  });
+  const result = await response.json();
+  if (!response.ok || !result.access_token) throw new Error("GOOGLE_TOKEN_FAILED");
+  return result.access_token;
+}
+async function createFirebaseCustomToken(uid, env) {
+  const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  const now = Math.floor(Date.now() / 1000);
+  return signJwt({
+    iss: sa.client_email,
+    sub: sa.client_email,
+    aud: "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit",
+    iat: now,
+    exp: now + 3600,
+    uid
+  }, sa.private_key);
+}
+async function firestoreRequest(env, path, method, token, body) {
+  const url = `${FIRESTORE}/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`;
+  const response = await fetch(url, {
+    method,
+    headers: {
+      authorization: "Bearer " + token,
+      "content-type": "application/json"
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (response.status === 404) return null;
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error("FIRESTORE_" + response.status);
+  return data;
+}
+async function getPhoneLink(env, phone, token) {
+  const key = await sha256(phone);
+  return firestoreRequest(env, "phoneLinks/" + key, "GET", token);
+}
+async function savePhoneLink(env, phone, uid, token) {
+  const key = await sha256(phone);
+  const doc = {
+    fields: {
+      uid: { stringValue: uid },
+      phoneNumber: { stringValue: phone },
+      verifiedAt: { timestampValue: new Date().toISOString() }
+    }
+  };
+  return firestoreRequest(env, "phoneLinks/" + key, "PATCH", token, doc);
+}
+async function verifyExistingFirebaseUser(idToken, env) {
+  const response = await fetch(FIREBASE_LOOKUP + "?key=" + encodeURIComponent(env.FIREBASE_WEB_API_KEY), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ idToken })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.users?.length) throw new Error("INVALID_FIREBASE_SESSION");
+  const user = data.users[0];
+  if (user.email && user.emailVerified !== true) throw new Error("EMAIL_NOT_VERIFIED");
+  return user.localId;
+}
+async function handle(request, env) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders(env) });
+  }
+  const url = new URL(request.url);
+  if (request.method !== "POST" || !["/auth/send", "/auth/verify"].includes(url.pathname)) {
+    return json({ error: "NOT_FOUND" }, 404);
+  }
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
+  const phone = String(body.phone || "").replace(/\s/g, "");
+  if (!/^\+91[6-9][0-9]{9}$/.test(phone)) return json({ error: "INVALID_PHONE" }, 400);
+
+  if (url.pathname === "/auth/send") {
+    const response = await fetch(MINI + "/v1/otp/send", {
+      method: "POST",
+      headers: { "X-Api-Key": env.MINIMOTH_API_KEY, "content-type": "application/json" },
+      body: JSON.stringify({ phone })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) return json({ error: result.code || "OTP_SEND_FAILED" }, response.status);
+    return json({ ok: true, otpId: result.otp_id || null });
+  }
+
+  const code = String(body.code || "");
+  if (!/^\d{6}$/.test(code)) return json({ error: "INVALID_OTP_CODE" }, 400);
+  const verifyResponse = await fetch(MINI + "/v1/otp/verify", {
+    method: "POST",
+    headers: { "X-Api-Key": env.MINIMOTH_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({ phone, code })
+  });
+  const verifyResult = await verifyResponse.json().catch(() => ({}));
+  if (!verifyResponse.ok) return json({ error: verifyResult.code || "OTP_VERIFY_FAILED" }, verifyResponse.status);
+
+  try {
+    const adminToken = await googleAccessToken(env, ["https://www.googleapis.com/auth/datastore"]);
+    const existingLink = await getPhoneLink(env, phone, adminToken);
+    let uid;
+    if (body.firebaseIdToken) {
+      uid = await verifyExistingFirebaseUser(String(body.firebaseIdToken), env);
+      const linkedUid = existingLink?.fields?.uid?.stringValue;
+      if (linkedUid && linkedUid !== uid) return json({ error: "PHONE_ALREADY_LINKED" }, 409);
+    } else if (existingLink?.fields?.uid?.stringValue) {
+      uid = existingLink.fields.uid.stringValue;
+    } else {
+      uid = "rcc_phone_" + await sha256(phone);
+    }
+    await savePhoneLink(env, phone, uid, adminToken);
+    const customToken = await createFirebaseCustomToken(uid, env);
+    return json({ customToken, uid, phoneNumber: phone });
+  } catch (error) {
+    const message = String(error?.message || "AUTH_BACKEND_FAILED");
+    const safe = ["INVALID_FIREBASE_SESSION", "EMAIL_NOT_VERIFIED"].includes(message) ? message : "AUTH_BACKEND_FAILED";
+    return json({ error: safe }, 500);
+  }
+}
+function corsHeaders(env) {
+  return {
+    "access-control-allow-origin": env.ALLOWED_ORIGIN || "*",
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "content-type",
+    "access-control-max-age": "86400"
+  };
+}
+export default {
+  async fetch(request, env) {
+    try {
+      const response = await handle(request, env);
+      const headers = new Headers(response.headers);
+      for (const [key, value] of Object.entries(corsHeaders(env))) headers.set(key, value);
+      return new Response(response.body, { status: response.status, headers });
+    } catch {
+      return json({ error: "SERVER_ERROR" }, 500);
+    }
+  }
+};
