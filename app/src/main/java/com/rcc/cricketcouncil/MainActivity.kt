@@ -562,7 +562,11 @@ class MainActivity : Activity() {
                 .addOnSuccessListener {
                     cloudDb.collection("users").document(user.uid)
                         .set(mapOf("photoUrl" to "", "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
-                        .addOnSuccessListener { photoView.setImageDrawable(null); toast("Profile photo removed") }
+                        .addOnSuccessListener {
+                            photoView.setImageDrawable(null)
+                            syncPublicProfile()
+                            toast("Profile photo removed")
+                        }
                         .addOnFailureListener { e -> toast("Could not update profile: ${e.localizedMessage}") }
                 }
                 .addOnFailureListener { e -> toast("Could not remove photo: ${e.localizedMessage}") }
