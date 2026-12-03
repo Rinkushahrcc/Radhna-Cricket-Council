@@ -9,12 +9,15 @@ android {
     namespace 'com.rcc.cricketcouncil'
     compileSdk 35
 
+    buildFeatures { buildConfig true }
+
     defaultConfig {
         applicationId 'com.rcc.cricketcouncil'
         minSdk 23
         targetSdk 35
         versionCode 1
         versionName '0.1.0'
+        buildConfigField 'String', 'RCC_OTP_API_URL', '"' + (System.getenv('RCC_OTP_API_URL') ?: '') + '"'
     }
 
     signingConfigs {
