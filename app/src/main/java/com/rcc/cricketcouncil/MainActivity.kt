@@ -8,6 +8,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.graphics.BitmapFactory
+import android.util.Base64
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
@@ -16,7 +17,6 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
-import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.messaging.FirebaseMessaging
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
@@ -126,38 +126,83 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun uploadMediaToWorker(uri: Uri, kind: String, chatId: String = "", onSuccess: (String) -> Unit) {
+        val user = auth.currentUser ?: return showLogin()
+        otpExecutor.execute {
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Could not read selected image")
+                if (bytes.size > 5 * 1024 * 1024) throw IllegalStateException("Image must be under 5 MB")
+                val mime = contentResolver.getType(uri) ?: "image/jpeg"
+                if (!mime.startsWith("image/")) throw IllegalStateException("Please choose an image")
+                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(true)).token
+                    ?: throw IllegalStateException("Login session expired")
+                val payload = JSONObject()
+                    .put("kind", kind)
+                    .put("mimeType", mime)
+                    .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                if (chatId.isNotBlank()) payload.put("chatId", chatId)
+                val conn = (URL("$otpApiBaseUrl/media/upload").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 20000; readTimeout = 30000; doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val status = conn.responseCode
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                val body = stream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                if (status !in 200..299) throw IllegalStateException(runCatching {
+                    JSONObject(body).optString("error", "Media upload failed")
+                }.getOrDefault("Media upload failed"))
+                val key = JSONObject(body).getString("key")
+                runOnUiThread { onSuccess(key) }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Photo upload failed: ${e.localizedMessage ?: "Please try again"}") }
+            }
+        }
+    }
+
+    private fun downloadMedia(key: String, target: ImageView) {
+        val user = auth.currentUser ?: return
+        otpExecutor.execute {
+            try {
+                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(true)).token
+                    ?: throw IllegalStateException("Login session expired")
+                val encodedKey = java.net.URLEncoder.encode(key, "UTF-8")
+                val conn = (URL("$otpApiBaseUrl/media/get?key=$encodedKey").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"; connectTimeout = 15000; readTimeout = 20000
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                if (conn.responseCode !in 200..299) throw IllegalStateException("Could not load image")
+                val bytes = conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                runOnUiThread { if (bitmap != null) target.setImageBitmap(bitmap) }
+            } catch (e: Exception) {
+                android.util.Log.w("RCC_MEDIA", "Image download failed", e)
+            }
+        }
+    }
+
     private fun uploadProfilePhoto(uri: Uri) {
         val user = auth.currentUser ?: return showLogin()
         toast("Uploading profile photo...")
-        val ref = FirebaseStorage.getInstance().reference.child("profilePhotos/${user.uid}.jpg")
-        ref.putFile(uri)
-            .continueWithTask { task ->
-                if (!task.isSuccessful) throw task.exception ?: IllegalStateException("Photo upload failed")
-                ref.downloadUrl
-            }
-            .addOnSuccessListener { downloadUri ->
-                cloudDb.collection("users").document(user.uid)
-                    .set(mapOf("photoUrl" to downloadUri.toString(),
-                        "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
-                    .addOnSuccessListener {
-                        syncPublicProfile()
-                        toast("Profile photo updated")
-                        showMyAccount()
-                    }
-                    .addOnFailureListener { e -> toast("Photo profile save failed: ${e.localizedMessage}") }
-            }
-            .addOnFailureListener { e -> toast("Photo upload failed: ${e.localizedMessage}") }
+        uploadMediaToWorker(uri, "profile") { key ->
+            cloudDb.collection("users").document(user.uid)
+                .set(mapOf("photoKey" to key,
+                    "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
+                .addOnSuccessListener {
+                    syncPublicProfile()
+                    toast("Profile photo updated")
+                    showMyAccount()
+                }
+                .addOnFailureListener { e -> toast("Could not save profile photo: ${e.localizedMessage}") }
+        }
     }
 
-    private fun loadProfilePhoto(url: String, target: ImageView) {
-        if (url.isBlank()) return
-        val user = auth.currentUser ?: return
-        FirebaseStorage.getInstance().reference.child("profilePhotos/${user.uid}.jpg")
-            .getBytes(3L * 1024L * 1024L)
-            .addOnSuccessListener { bytes ->
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                if (bitmap != null) target.setImageBitmap(bitmap)
-            }
+    private fun loadProfilePhoto(key: String, target: ImageView) {
+        if (key.isNotBlank()) downloadMedia(key, target)
     }
 
     private fun newScreen(titleText: String): LinearLayout {
