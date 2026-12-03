@@ -91,16 +91,37 @@ async function getPhoneLink(env, phone, token) {
   const key = await sha256(phone);
   return firestoreRequest(env, "phoneLinks/" + key, "GET", token);
 }
-async function savePhoneLink(env, phone, uid, token) {
+async function createPhoneLinkIfAbsent(env, phone, uid, token) {
   const key = await sha256(phone);
-  const doc = {
-    fields: {
-      uid: { stringValue: uid },
-      phoneNumber: { stringValue: phone },
-      verifiedAt: { timestampValue: new Date().toISOString() }
+  const name = `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/phoneLinks/${key}`;
+  const response = await fetch(
+    `${FIRESTORE}/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents:commit`,
+    {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({
+        writes: [{
+          update: {
+            name,
+            fields: {
+              uid: { stringValue: uid },
+              phoneNumber: { stringValue: phone },
+              verifiedAt: { timestampValue: new Date().toISOString() }
+            }
+          },
+          currentDocument: { exists: false }
+        }]
+      })
     }
-  };
-  return firestoreRequest(env, "phoneLinks/" + key, "PATCH", token, doc);
+  );
+  if (response.status === 409 || response.status === 400) {
+    // A concurrent request may have created the mapping after our initial read.
+    const current = await getPhoneLink(env, phone, token);
+    if (current?.fields?.uid?.stringValue === uid) return current;
+    throw new Error("PHONE_ALREADY_LINKED");
+  }
+  if (!response.ok) throw new Error("FIRESTORE_" + response.status);
+  return response.json();
 }
 async function verifyExistingFirebaseUser(idToken, env) {
   const response = await fetch(FIREBASE_LOOKUP + "?key=" + encodeURIComponent(env.FIREBASE_WEB_API_KEY), {
@@ -161,13 +182,14 @@ async function handle(request, env) {
     } else {
       uid = "rcc_phone_" + await sha256(phone);
     }
-    await savePhoneLink(env, phone, uid, adminToken);
+    if (!existingLink) await createPhoneLinkIfAbsent(env, phone, uid, adminToken);
     const customToken = await createFirebaseCustomToken(uid, env);
     return json({ customToken, uid, phoneNumber: phone });
   } catch (error) {
     const message = String(error?.message || "AUTH_BACKEND_FAILED");
-    const safe = ["INVALID_FIREBASE_SESSION", "EMAIL_NOT_VERIFIED"].includes(message) ? message : "AUTH_BACKEND_FAILED";
-    return json({ error: safe }, 500);
+    const safe = ["INVALID_FIREBASE_SESSION", "EMAIL_NOT_VERIFIED", "PHONE_ALREADY_LINKED"].includes(message) ? message : "AUTH_BACKEND_FAILED";
+    const status = safe === "PHONE_ALREADY_LINKED" ? 409 : safe === "INVALID_FIREBASE_SESSION" ? 401 : safe === "EMAIL_NOT_VERIFIED" ? 403 : 500;
+    return json({ error: safe }, status);
   }
 }
 function corsHeaders(env) {
