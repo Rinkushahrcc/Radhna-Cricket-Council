@@ -171,6 +171,24 @@ async function mediaUpload(request, env) {
   await env.RCC_MEDIA.put(key, bytes, { httpMetadata: { contentType: mime } });
   return json({ ok: true, key });
 }
+async function mediaDelete(request, env) {
+  if (!env.RCC_MEDIA) return json({ error: "MEDIA_BUCKET_NOT_CONFIGURED" }, 503);
+  const uid = await verifyBearerUid(request, env);
+  const body = await request.json();
+  const key = String(body.key || "");
+  if (!key || key.includes("..") || key.startsWith("/")) return json({ error: "INVALID_MEDIA_KEY" }, 400);
+  if (key.startsWith("profilePhotos/")) {
+    if (!key.startsWith(`profilePhotos/${uid}/`)) return json({ error: "MEDIA_FORBIDDEN" }, 403);
+  } else if (key.startsWith("chatPhotos/")) {
+    const chatId = key.split("/")[1] || "";
+    const token = await googleAccessToken(env, ["https://www.googleapis.com/auth/datastore"]);
+    const chat = await firestoreRequest(env, "chats/" + encodeURIComponent(chatId), "GET", token);
+    const participants = chat?.fields?.participants?.arrayValue?.values?.map(v => v.stringValue) || [];
+    if (!participants.includes(uid)) return json({ error: "CHAT_FORBIDDEN" }, 403);
+  } else return json({ error: "INVALID_MEDIA_KEY" }, 400);
+  await env.RCC_MEDIA.delete(key);
+  return json({ ok: true });
+}
 async function mediaGet(request, env) {
   if (!env.RCC_MEDIA) return json({ error: "MEDIA_BUCKET_NOT_CONFIGURED" }, 503);
   const uid = await verifyBearerUid(request, env);
@@ -204,6 +222,13 @@ async function handle(request, env) {
     catch (error) {
       const code = String(error?.message || "");
       return json({ error: code === "UNAUTHORIZED" ? code : "MEDIA_UPLOAD_FAILED" }, code === "UNAUTHORIZED" ? 401 : 500);
+    }
+  }
+  if (url.pathname === "/media/delete" && request.method === "POST") {
+    try { return await mediaDelete(request, env); }
+    catch (error) {
+      const code = String(error?.message || "");
+      return json({ error: code === "UNAUTHORIZED" ? code : "MEDIA_DELETE_FAILED" }, code === "UNAUTHORIZED" ? 401 : 500);
     }
   }
   if (url.pathname === "/media/get" && request.method === "GET") {
