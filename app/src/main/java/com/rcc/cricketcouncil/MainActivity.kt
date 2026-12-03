@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -72,6 +74,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         auth = FirebaseAuth.getInstance()
         loadPlayers()
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7403)
+        }
         if (auth.currentUser != null) {
             syncPublicProfile()
             registerPushToken()
@@ -545,12 +551,6 @@ class MainActivity : Activity() {
         root = newScreen("OFFICIAL MATCH QR VERIFICATION")
         addButton(root, "CREATE MATCH QR") { createMatchInvite() }
         addButton(root, "SCAN OPPONENT QR") {
-            val options = ScanOptions().apply {
-                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                setPrompt("Scan the QR shown by the other captain")
-                setBeepEnabled(false)
-                setOrientationLocked(false)
-            }
             com.journeyapps.barcodescanner.IntentIntegrator(this).apply {
                 setDesiredBarcodeFormats(com.journeyapps.barcodescanner.IntentIntegrator.QR_CODE_TYPES)
                 setPrompt("Scan the QR shown by the other captain")
