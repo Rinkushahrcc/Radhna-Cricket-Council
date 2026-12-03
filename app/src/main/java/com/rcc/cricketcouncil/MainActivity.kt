@@ -65,7 +65,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         auth = FirebaseAuth.getInstance()
         loadPlayers()
-        if (auth.currentUser != null) showDashboard() else showLogin()
+        if (auth.currentUser != null) { syncPublicProfile(); showDashboard() } else showLogin()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -75,6 +75,21 @@ class MainActivity : Activity() {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             if (requestCode == profilePhotoRequestCode) uploadProfilePhoto(uri)
             else uploadChatPhoto(uri)
+        }
+    }
+
+    private fun syncPublicProfile() {
+        val user = auth.currentUser ?: return
+        cloudDb.collection("users").document(user.uid).get().addOnSuccessListener { profile ->
+            val name = user.displayName?.takeIf { it.isNotBlank() }
+                ?: user.email?.substringBefore("@")
+                ?: "RCC Player"
+            cloudDb.collection("publicProfiles").document(user.uid).set(
+                mapOf("uid" to user.uid, "displayName" to name,
+                    "photoUrl" to profile.getString("photoUrl").orEmpty(),
+                    "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()),
+                SetOptions.merge()
+            )
         }
     }
 
@@ -92,6 +107,7 @@ class MainActivity : Activity() {
                     .set(mapOf("photoUrl" to downloadUri.toString(),
                         "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
                     .addOnSuccessListener {
+                        syncPublicProfile()
                         toast("Profile photo updated")
                         showMyAccount()
                     }
@@ -259,15 +275,7 @@ class MainActivity : Activity() {
         cloudDb.collection("users").document(user.uid).set(profile, SetOptions.merge())
             .addOnSuccessListener {
                 pendingPhoneNumber = ""
-                val publicName = user.displayName?.takeIf { it.isNotBlank() }
-                    ?: user.email?.substringBefore("@")
-                    ?: "RCC Player"
-                cloudDb.collection("publicProfiles").document(user.uid).set(
-                    mapOf("uid" to user.uid, "displayName" to publicName,
-                        "photoUrl" to (user.photoUrl?.toString() ?: ""),
-                        "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()),
-                    SetOptions.merge()
-                )
+                syncPublicProfile()
                 toast("RCC login successful")
                 showDashboard()
             }
