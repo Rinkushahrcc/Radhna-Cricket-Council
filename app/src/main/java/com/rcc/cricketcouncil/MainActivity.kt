@@ -673,6 +673,7 @@ class MainActivity : Activity() {
                     adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                         listOf("LIMITED_OVER_MATCH", "TEST_MATCH"))
                 }
+                val oversInput = EditText(this).apply { hint = "Overs per innings (Limited Over)"; inputType = 2; setText("20") }
                 val layout = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(TextView(this@MainActivity).apply { text = "Team 1"; setTextColor(Color.DKGRAY) })
@@ -681,6 +682,7 @@ class MainActivity : Activity() {
                     addView(teamB)
                     addView(TextView(this@MainActivity).apply { text = "Match type"; setTextColor(Color.DKGRAY) })
                     addView(type)
+                    addView(oversInput)
                 }
                 AlertDialog.Builder(this).setTitle("Create one-time match QR").setView(layout)
                     .setNegativeButton("Cancel", null)
@@ -688,6 +690,12 @@ class MainActivity : Activity() {
                         val a = teamA.selectedItemPosition
                         val b = teamB.selectedItemPosition
                         if (a == b) { toast("Choose two different teams"); return@setPositiveButton }
+                        val isTest = type.selectedItem.toString() == "TEST_MATCH"
+                        val overs = if (isTest) 0 else oversInput.text.toString().toIntOrNull()
+                        if (!isTest && (overs == null || overs !in 1..50)) {
+                            toast("Overs must be between 1 and 50")
+                            return@setPositiveButton
+                        }
                         val inviteId = java.util.UUID.randomUUID().toString()
                         val doc = hashMapOf<String, Any>(
                             "createdBy" to user.uid,
@@ -701,14 +709,14 @@ class MainActivity : Activity() {
                             "expiresAt" to com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + 10 * 60 * 1000))
                         )
                         cloudDb.collection("matchInvites").document(inviteId).set(doc)
-                            .addOnSuccessListener { showInviteQr(inviteId, names[a], names[b], type.selectedItem.toString()) }
+                            .addOnSuccessListener { showInviteQr(inviteId, names[a], names[b], type.selectedItem.toString(), overs ?: 0) }
                             .addOnFailureListener { e -> toast("Could not create QR: ${e.localizedMessage}") }
                     }.show()
             }
             .addOnFailureListener { e -> toast("Could not load teams: ${e.localizedMessage}") }
     }
 
-    private fun showInviteQr(inviteId: String, teamA: String, teamB: String, type: String) {
+    private fun showInviteQr(inviteId: String, teamA: String, teamB: String, type: String, overs: Int) {
         val payload = "RCCMATCH:$inviteId"
         try {
             val bitmap = BarcodeEncoder().createBitmap(
@@ -724,10 +732,20 @@ class MainActivity : Activity() {
                 setTextColor(Color.DKGRAY)
                 gravity = Gravity.CENTER
             }
+            val startMatch = Button(this).apply {
+                text = "START MATCH AFTER CONFIRMATION"
+                isEnabled = false
+                setOnClickListener {
+                    activeInviteListener?.remove()
+                    showTeamMatchScoring(teamA, teamB, type == "TEST_MATCH", overs,
+                        "QR setup confirmed by opposing captain")
+                }
+            }
             val content = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(info)
                 addView(image)
+                addView(startMatch)
             }
             val dialog = AlertDialog.Builder(this).setTitle("One-time RCC Match QR")
                 .setView(content).setNegativeButton("CLOSE", null).create()
@@ -736,7 +754,8 @@ class MainActivity : Activity() {
             activeInviteListener = cloudDb.collection("matchInvites").document(inviteId)
                 .addSnapshotListener(this) { snap, error ->
                     if (error == null && snap?.getString("status") == "CONFIRMED") {
-                        info.text = "$teamA vs $teamB\n$type\nOpponent captain confirmed.\nThis match is confirmed but will remain unverified until trusted server validation."
+                        info.text = "$teamA vs $teamB\n$type\nOpponent captain confirmed.\nThis match remains unverified until trusted server validation."
+                        startMatch.isEnabled = true
                     }
                 }
         } catch (e: Exception) {
