@@ -51,3 +51,12 @@ The app must not expose either secret. Never put the service-account JSON or Min
 Before enabling these app features, publish the repository's `firestore.rules` to the project's Firestore Rules page and `storage.rules` to Firebase Storage Rules. Storage photo uploads are limited to authenticated owners / chat participants and image files under 5 MB. Do not loosen rules to public write access.
 
 Existing accounts are added to the minimal public player directory when they next open the updated app while signed in. New accounts are added after registration.
+
+
+## QR match confirmation and notifications (current app stage)
+
+- Captains can create a short-lived, one-use QR invite containing a reference to a Firestore `matchInvites` document. The invite stores the selected teams, their saved Playing XI lists, and match type.
+- The opposing captain scans the QR, reviews both team lists, and confirms. Firestore Rules require the confirmer to be a different signed-in account, require the invite to still be pending and unexpired, and prevent edits to the teams or Playing XI after creation.
+- This QR confirmation currently records captain-to-captain confirmation only. It does **not** promote a match to official statistics. Limited Over/Test scorecards remain unverified until a trusted server-side verification workflow is implemented and deployed.
+- Firebase Cloud Messaging is now wired to register device tokens and receive/display incoming notification messages. A trusted server sender and event triggers for chat messages / match events are still required before users will receive automatic chat notifications.
+- Android 13+ asks the user for notification permission. Users can deny it; the app must not bypass that choice.
