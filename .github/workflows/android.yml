@@ -4,8 +4,6 @@ name: Build RCC Android APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["main"]
 
 jobs:
   build:
@@ -35,6 +33,7 @@ jobs:
       - name: Build Release APK
         env:
           RCC_KEYSTORE_PASSWORD: ${{ secrets.RCC_KEYSTORE_PASSWORD }}
+          RCC_OTP_API_URL: ${{ secrets.RCC_OTP_API_URL }}
         run: gradle assembleRelease
 
       - name: Verify APK Signature
