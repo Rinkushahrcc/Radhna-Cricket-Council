@@ -9,19 +9,21 @@ import android.view.View
 import android.widget.*
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.EmailAuthProvider
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthOptions
-import com.google.firebase.auth.PhoneAuthProvider
-import com.google.firebase.FirebaseException
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var auth: FirebaseAuth
     private val cloudDb by lazy { FirebaseFirestore.getInstance() }
     private var verificationId: String? = null
+    private val otpExecutor = Executors.newSingleThreadExecutor()
+    private val otpApiBaseUrl: String get() = BuildConfig.RCC_OTP_API_URL.trimEnd('/')
     private var pendingPhoneNumber: String = ""
     private var linkPhoneToCurrentAccount: Boolean = false
     private val playerPrefs by lazy { getSharedPreferences("rcc_players", MODE_PRIVATE) }
@@ -112,7 +114,7 @@ class MainActivity : Activity() {
             val code = otpInput.text.toString().trim()
             if (id == null) toast("First tap SEND OTP")
             else if (code.length != 6) toast("Enter the 6-digit OTP")
-            else completePhoneLogin(PhoneAuthProvider.getCredential(id, code))
+            else verifyMiniMothOtp(pendingPhoneNumber, code)
         }
 
         root.addView(TextView(this).apply {
@@ -206,41 +208,61 @@ class MainActivity : Activity() {
     }
 
     private fun requestPhoneOtp(phone: String) {
-        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-            override fun onVerificationCompleted(credential: PhoneAuthCredential) { completePhoneLogin(credential) }
-            override fun onVerificationFailed(e: FirebaseException) {
-                val authError = e as? com.google.firebase.auth.FirebaseAuthException
-                val errorCode = authError?.errorCode ?: e.javaClass.simpleName
-                val message = e.localizedMessage ?: "Please try again"
-                android.util.Log.e("RCC_PHONE_AUTH", "Phone verification failed [$errorCode]", e)
-                Toast.makeText(this@MainActivity, "OTP failed [$errorCode]: $message", Toast.LENGTH_LONG).show()
-            }
-            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) { verificationId = id; toast("OTP sent. Check your SMS.") }
-        }
-        val options = PhoneAuthOptions.newBuilder(auth).setPhoneNumber(phone).setTimeout(60L, TimeUnit.SECONDS).setActivity(this).setCallbacks(callbacks).build()
-        PhoneAuthProvider.verifyPhoneNumber(options)
-    }
-
-    private fun completePhoneLogin(credential: PhoneAuthCredential) {
-        val current = auth.currentUser
-        if (linkPhoneToCurrentAccount && current != null) {
-            current.linkWithCredential(credential).addOnCompleteListener(this) { task ->
-                linkPhoneToCurrentAccount = false
-                if (!task.isSuccessful) {
-                    toast("Phone linking failed: ${task.exception?.localizedMessage ?: "This number may belong to another account"}")
-                } else {
-                    saveUserProfileAndOpenDashboard()
-                    toast("Mobile number linked to this account")
+        if (otpApiBaseUrl.isBlank()) { toast("OTP backend is not configured yet."); return }
+        otpExecutor.execute {
+            try {
+                val conn = (URL("$otpApiBaseUrl/auth/send").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 15000; readTimeout = 15000; doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
                 }
-            }
-            return
-        }
-        auth.signInWithCredential(credential).addOnCompleteListener(this) { task ->
-            if (!task.isSuccessful) { toast("Login failed: " + (task.exception?.localizedMessage ?: "Check OTP")); return@addOnCompleteListener }
-            saveUserProfileAndOpenDashboard()
+                conn.outputStream.use { it.write(JSONObject().put("phone", phone).toString().toByteArray(Charsets.UTF_8)) }
+                val status = conn.responseCode
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                val body = stream.bufferedReader().use { it.readText() }; conn.disconnect()
+                runOnUiThread {
+                    if (status in 200..299) { verificationId = "MINIMOTH"; toast("OTP sent. Check your SMS.") }
+                    else toast("OTP send failed: ${runCatching { JSONObject(body).optString("error") }.getOrDefault("Please try again")}")
+                }
+            } catch (e: Exception) { runOnUiThread { toast("OTP service unavailable. Please try again.") }; android.util.Log.e("RCC_OTP", "send failed", e) }
         }
     }
 
+    private fun verifyMiniMothOtp(phone: String, code: String) {
+        if (otpApiBaseUrl.isBlank()) { toast("OTP backend is not configured yet."); return }
+        otpExecutor.execute {
+            try {
+                val payload = JSONObject().put("phone", phone).put("code", code)
+                val current = auth.currentUser
+                if (linkPhoneToCurrentAccount && current != null) {
+                    val token = com.google.android.gms.tasks.Tasks.await(current.getIdToken(true)).token
+                    if (token.isNullOrBlank()) throw IllegalStateException("Existing account session unavailable")
+                    payload.put("firebaseIdToken", token)
+                }
+                val conn = (URL("$otpApiBaseUrl/auth/verify").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 20000; readTimeout = 20000; doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val status = conn.responseCode
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                val body = stream.bufferedReader().use { it.readText() }; conn.disconnect()
+                val result = JSONObject(body)
+                if (status !in 200..299) {
+                    val error = result.optString("error", "OTP_VERIFY_FAILED")
+                    runOnUiThread { toast("OTP verification failed: $error") }
+                    return@execute
+                }
+                val customToken = result.getString("customToken")
+                runOnUiThread {
+                    auth.signInWithCustomToken(customToken).addOnCompleteListener(this) { task ->
+                        linkPhoneToCurrentAccount = false; verificationId = null
+                        if (!task.isSuccessful) { toast("Secure login failed. Please try again."); android.util.Log.e("RCC_OTP", "custom token login failed", task.exception) }
+                        else saveUserProfileAndOpenDashboard()
+                    }
+                }
+            } catch (e: Exception) { runOnUiThread { toast("OTP verification service error. Please try again.") }; android.util.Log.e("RCC_OTP", "verify failed", e) }
+        }
+    }
     private fun showDashboard() {
         root = newScreen("RCC CRICKET COUNCIL")
         addButton(root, "SCHEME MATCH") { showSchemeSetup() }
