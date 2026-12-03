@@ -60,6 +60,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /users/{uid}/deviceTokens/{tokenId} {
+      allow read, create, update, delete: if signedIn() && request.auth.uid == uid
+        && request.resource.data.token == tokenId;
+    }
+
     match /users/{uid}/blocked/{otherUid} {
       allow read, create, delete: if signedIn() && request.auth.uid == uid;
       allow update: if false;
