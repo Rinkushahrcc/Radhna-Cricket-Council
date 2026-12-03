@@ -3,6 +3,9 @@ package com.rcc.cricketcouncil
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
@@ -11,6 +14,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.storage.FirebaseStorage
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import java.net.HttpURLConnection
@@ -26,6 +30,8 @@ class MainActivity : Activity() {
     private val otpApiBaseUrl: String get() = BuildConfig.RCC_OTP_API_URL.trimEnd('/')
     private var pendingPhoneNumber: String = ""
     private var linkPhoneToCurrentAccount: Boolean = false
+    private var profilePhotoView: ImageView? = null
+    private val profilePhotoRequestCode = 7401
     private val playerPrefs by lazy { getSharedPreferences("rcc_players", MODE_PRIVATE) }
     private val settingsPrefs by lazy { getSharedPreferences("rcc_settings", MODE_PRIVATE) }
     private fun isHindi(): Boolean = settingsPrefs.getString("language", "en") == "hi"
@@ -57,6 +63,48 @@ class MainActivity : Activity() {
         auth = FirebaseAuth.getInstance()
         loadPlayers()
         if (auth.currentUser != null) showDashboard() else showLogin()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == profilePhotoRequestCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            uploadProfilePhoto(uri)
+        }
+    }
+
+    private fun uploadProfilePhoto(uri: Uri) {
+        val user = auth.currentUser ?: return showLogin()
+        toast("Uploading profile photo...")
+        val ref = FirebaseStorage.getInstance().reference.child("profilePhotos/${user.uid}.jpg")
+        ref.putFile(uri)
+            .continueWithTask { task ->
+                if (!task.isSuccessful) throw task.exception ?: IllegalStateException("Photo upload failed")
+                ref.downloadUrl
+            }
+            .addOnSuccessListener { downloadUri ->
+                cloudDb.collection("users").document(user.uid)
+                    .set(mapOf("photoUrl" to downloadUri.toString(),
+                        "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
+                    .addOnSuccessListener {
+                        toast("Profile photo updated")
+                        showMyAccount()
+                    }
+                    .addOnFailureListener { e -> toast("Photo profile save failed: ${e.localizedMessage}") }
+            }
+            .addOnFailureListener { e -> toast("Photo upload failed: ${e.localizedMessage}") }
+    }
+
+    private fun loadProfilePhoto(url: String, target: ImageView) {
+        if (url.isBlank()) return
+        val user = auth.currentUser ?: return
+        FirebaseStorage.getInstance().reference.child("profilePhotos/${user.uid}.jpg")
+            .getBytes(3L * 1024L * 1024L)
+            .addOnSuccessListener { bytes ->
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bitmap != null) target.setImageBitmap(bitmap)
+            }
     }
 
     private fun newScreen(titleText: String): LinearLayout {
