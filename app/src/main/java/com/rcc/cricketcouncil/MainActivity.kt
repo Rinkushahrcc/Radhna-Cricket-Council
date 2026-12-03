@@ -1214,6 +1214,58 @@ class MainActivity : Activity() {
                 totalB > totalA -> "$teamB win by ${totalB - totalA} runs (aggregate)"
                 else -> "Match tied"
             }
+            val saveStatus = TextView(this).apply {
+                text = "Saving finalized scorecard..."
+                textSize = 14f
+                setTextColor(Color.DKGRAY)
+                setPadding(0, dp(8), 0, dp(8))
+            }
+            root.addView(saveStatus)
+            val user = auth.currentUser
+            if (user == null) {
+                saveStatus.text = "Login expired. This match was not saved."
+            } else {
+                val matchRef = cloudDb.collection("matches").document()
+                val auditRef = cloudDb.collection("matchAudit").document()
+                val type = if (isTest) "TEST_MATCH" else "LIMITED_OVER_MATCH"
+                val scorecard = hashMapOf<String, Any>(
+                    "matchType" to type,
+                    "matchCategory" to "UNVERIFIED",
+                    "countsTowardOfficialStats" to false,
+                    "teamA" to teamA,
+                    "teamB" to teamB,
+                    "maxOvers" to maxOvers,
+                    "isTest" to isTest,
+                    "setupSummary" to setupSummary,
+                    "inningsScores" to scores.toList(),
+                    "inningsWickets" to wicketsByInnings.toList(),
+                    "totalTeamARuns" to totalA,
+                    "totalTeamBRuns" to totalB,
+                    "result" to resultLabel.text.toString(),
+                    "battingFigures" to battingFigures.mapValues { it.value.toList() },
+                    "bowlingFigures" to bowlingFigures.mapValues { it.value.toList() },
+                    "status" to "FINALIZED",
+                    "ownerUid" to user.uid,
+                    "createdBy" to user.uid,
+                    "finalizedBy" to user.uid,
+                    "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                    "finalizedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                )
+                val audit = hashMapOf<String, Any>(
+                    "matchId" to matchRef.id,
+                    "action" to "FINALIZE",
+                    "matchType" to type,
+                    "actorUid" to user.uid,
+                    "reason" to "Scorecard finalized from RCC app",
+                    "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                )
+                val batch = cloudDb.batch()
+                batch.set(matchRef, scorecard)
+                batch.set(auditRef, audit)
+                batch.commit()
+                    .addOnSuccessListener { saveStatus.text = "Scorecard saved. Official Stats pending QR verification." }
+                    .addOnFailureListener { e -> saveStatus.text = "Save failed: ${e.localizedMessage}" }
+            }
             addButton(root, "BACK TO DASHBOARD") { showDashboard() }
         }
 
