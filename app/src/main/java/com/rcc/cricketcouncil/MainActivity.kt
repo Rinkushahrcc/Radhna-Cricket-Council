@@ -253,7 +253,20 @@ class MainActivity : Activity() {
         // Do not overwrite an already-linked MiniMoth phone with an empty Firebase Auth phone field.
         if (verifiedPhone.isNotBlank()) profile["phoneNumber"] = verifiedPhone
         cloudDb.collection("users").document(user.uid).set(profile, SetOptions.merge())
-            .addOnSuccessListener { pendingPhoneNumber = ""; toast("RCC login successful"); showDashboard() }
+            .addOnSuccessListener {
+                pendingPhoneNumber = ""
+                val publicName = user.displayName?.takeIf { it.isNotBlank() }
+                    ?: user.email?.substringBefore("@")
+                    ?: "RCC Player"
+                cloudDb.collection("publicProfiles").document(user.uid).set(
+                    mapOf("uid" to user.uid, "displayName" to publicName,
+                        "photoUrl" to (user.photoUrl?.toString() ?: ""),
+                        "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()),
+                    SetOptions.merge()
+                )
+                toast("RCC login successful")
+                showDashboard()
+            }
             .addOnFailureListener { e -> toast("Profile save failed: ${e.localizedMessage}") }
     }
 
@@ -320,6 +333,7 @@ class MainActivity : Activity() {
         addButton(root, "TEST MATCH") { showTeamMatchSetup(true) }
         addButton(root, "PLAYERS / PLAYER PROFILES") { showPlayers() }
         addButton(root, "TEAMS & PLAYING XI") { showTeams() }
+        addButton(root, "RCC PLAYER CHAT") { showChatContacts() }
         addButton(root, label("TOURNAMENTS & RANKINGS", "टूर्नामेंट और रैंकिंग")) { toast("Tournament module is planned") }
         addButton(root, label("MY ACCOUNT", "मेरा अकाउंट")) { showMyAccount() }
         addButton(root, label("SETTINGS", "सेटिंग्स")) { showSettings() }
