@@ -58,7 +58,7 @@ Existing accounts are added to the minimal public player directory when they nex
 - Captains can create a short-lived, one-use QR invite containing a reference to a Firestore `matchInvites` document. The invite stores the selected teams, their saved Playing XI lists, and match type.
 - The opposing captain scans the QR, reviews both team lists, and confirms. Firestore Rules require the confirmer to be a different signed-in account, require the invite to still be pending and unexpired, and prevent edits to the teams or Playing XI after creation.
 - This QR confirmation currently records captain-to-captain confirmation only. It does **not** promote a match to official statistics. Limited Over/Test scorecards remain unverified until a trusted server-side verification workflow is implemented and deployed.
-- Firebase Cloud Messaging is now wired to register device tokens and receive/display incoming notification messages. A trusted server sender and event triggers for chat messages / match events are still required before users will receive automatic chat notifications.
+- Firebase Cloud Messaging now registers device tokens, receives/displays notifications, and the Worker can send a chat push after a text or photo message is saved. The Firebase service account must have permission to send FCM messages, and the Firebase Cloud Messaging API must be enabled.
 - Android 13+ asks the user for notification permission. Users can deny it; the app must not bypass that choice.
 
 
@@ -67,3 +67,15 @@ Existing accounts are added to the minimal public player directory when they nex
 The Worker now expects an R2 bucket binding named `RCC_MEDIA`, configured in `wrangler.toml` with bucket name `rcc-media`. In Cloudflare Dashboard, create an R2 bucket named exactly `rcc-media`, then deploy the Worker with the R2 binding. The Worker accepts authenticated Firebase ID tokens for media upload, read and delete. Images are limited to 5 MB and are not exposed through public bucket URLs.
 
 Cloudflare's published R2 Standard free allowance currently includes 10 GB-month storage, 1 million Class A operations, and 10 million Class B operations per month; usage above included amounts is billed. Review current account billing and pricing before enabling paid usage. This setup does not enable Firebase Blaze or UPI AutoPay.
+
+
+### Cloudflare R2 and FCM activation checklist
+
+1. In Cloudflare, create an R2 bucket named exactly `rcc-media`. Keep public access disabled.
+2. Deploy `cloudflare/worker.js` using the `RCC_MEDIA` binding in `cloudflare/wrangler.toml`.
+3. Keep the existing Worker secrets `MINIMOTH_API_KEY` and `FIREBASE_SERVICE_ACCOUNT_JSON` configured; keep `FIREBASE_PROJECT_ID` and `FIREBASE_WEB_API_KEY` as Worker variables.
+4. Enable the Firebase Cloud Messaging API for the Google Cloud project and ensure the service account has permission to send FCM messages.
+5. Add the deployed Worker base URL to the GitHub Actions secret `RCC_OTP_API_URL` before the next Android build.
+6. Publish `firestore.rules` in Firebase Console. No Firebase Storage bucket or Firebase Blaze upgrade is required by this R2 implementation.
+
+Do not paste API keys or service-account JSON into chat, source files, or screenshots. Do not enable billing or AutoPay without reviewing the account's pricing and explicitly choosing to do so.
