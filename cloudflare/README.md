@@ -56,7 +56,7 @@ Existing accounts are added to the minimal public player directory when they nex
 ## QR match confirmation and notifications (current app stage)
 
 - Captains can create a short-lived, one-use QR invite containing a reference to a Firestore `matchInvites` document. The invite stores the selected teams, their saved Playing XI lists, and match type.
-- The opposing captain scans the QR, reviews both team lists, and confirms. Firestore Rules require the confirmer to be a different signed-in account, require the invite to still be pending and unexpired, and prevent edits to the teams or Playing XI after creation.
+- The opposing captain scans the QR, reviews both team lists, and confirms. The creating captain's QR screen then enables Start Match. Firestore Rules require the confirmer to be a different signed-in account, require the invite to still be pending and unexpired, and prevent edits to the teams, Playing XI, and overs after creation.
 - This QR confirmation currently records captain-to-captain confirmation only. It does **not** promote a match to official statistics. Limited Over/Test scorecards remain unverified until a trusted server-side verification workflow is implemented and deployed.
 - Firebase Cloud Messaging now registers device tokens, receives/displays notifications, and the Worker can send a chat push after a text or photo message is saved. The Firebase service account must have permission to send FCM messages, and the Firebase Cloud Messaging API must be enabled.
 - Android 13+ asks the user for notification permission. Users can deny it; the app must not bypass that choice.
