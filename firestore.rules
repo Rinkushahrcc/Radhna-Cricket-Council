@@ -156,7 +156,7 @@ service cloud.firestore {
         && request.resource.data.expiresAt <= request.time + duration.value(11, 'm')
         && request.resource.data.keys().hasOnly([
           'createdBy', 'teamA', 'teamAXI', 'teamB', 'teamBXI',
-          'matchType', 'status', 'createdAt', 'expiresAt'
+          'matchType', 'overs', 'status', 'createdAt', 'expiresAt'
         ]);
       allow update: if signedIn()
         && resource.data.status == 'PENDING'
