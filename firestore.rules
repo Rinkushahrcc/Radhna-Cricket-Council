@@ -61,7 +61,8 @@ service cloud.firestore {
     }
 
     match /users/{uid}/deviceTokens/{tokenId} {
-      allow read, create, update, delete: if signedIn() && request.auth.uid == uid
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
         && request.resource.data.token == tokenId;
     }
 
