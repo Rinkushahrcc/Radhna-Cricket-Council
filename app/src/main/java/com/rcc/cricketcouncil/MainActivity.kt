@@ -566,6 +566,29 @@ class MainActivity : Activity() {
             }
     }
 
+    private fun sendChatNotification(chatId: String, preview: String) {
+        val user = auth.currentUser ?: return
+        otpExecutor.execute {
+            try {
+                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(true)).token ?: return@execute
+                val conn = (URL("$otpApiBaseUrl/notify/chat").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 15000; readTimeout = 20000; doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                conn.outputStream.use {
+                    it.write(JSONObject().put("chatId", chatId).put("preview", preview)
+                        .toString().toByteArray(Charsets.UTF_8))
+                }
+                conn.responseCode
+                conn.inputStream?.close()
+                conn.disconnect()
+            } catch (e: Exception) {
+                android.util.Log.w("RCC_FCM", "Chat notification send failed", e)
+            }
+        }
+    }
+
     private fun sendChatMessage(chatId: String, otherUid: String, text: String, photoUrl: String) {
         val user = auth.currentUser ?: return showLogin()
         val blockedRef = cloudDb.collection("users").document(user.uid).collection("blocked").document(otherUid)
@@ -581,6 +604,7 @@ class MainActivity : Activity() {
                 .addOnSuccessListener {
                     cloudDb.collection("chats").document(chatId).update(
                         "updatedAt", com.google.firebase.firestore.FieldValue.serverTimestamp())
+                    sendChatNotification(chatId, text)
                 }
                 .addOnFailureListener { e -> toast("Message failed: ${e.localizedMessage}") }
         }
@@ -601,7 +625,10 @@ class MainActivity : Activity() {
                 uploadMediaToWorker(uri, "chat", chatId) { key ->
                     messageRef.set(mapOf("senderUid" to user.uid, "text" to "", "photoKey" to key,
                         "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()))
-                        .addOnSuccessListener { toast("Photo sent") }
+                        .addOnSuccessListener {
+                            toast("Photo sent")
+                            sendChatNotification(chatId, "Sent a photo")
+                        }
                         .addOnFailureListener { e -> toast("Photo message failed: ${e.localizedMessage}") }
                 }
             }
