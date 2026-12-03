@@ -76,11 +76,22 @@ service cloud.firestore {
       allow read: if signedIn();
 
       // Any signed-in user may save their own already-finalized scorecard.
+      // Client-created scorecards are always unverified/practice. Only trusted backend
+      // verification may promote a Limited Over/Test match into official statistics.
       allow create: if signedIn()
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.finalizedBy == request.auth.uid
-        && request.resource.data.status == 'FINALIZED';
+        && request.resource.data.status == 'FINALIZED'
+        && request.resource.data.countsTowardOfficialStats == false
+        && (
+          (request.resource.data.matchType == 'SCHEME_MATCH'
+            && request.resource.data.matchCategory == 'PRACTICE'
+            && request.resource.data.practiceOnly == true)
+          ||
+          (request.resource.data.matchType in ['LIMITED_OVER_MATCH', 'TEST_MATCH']
+            && request.resource.data.matchCategory == 'UNVERIFIED')
+        );
 
       // Only Super Admin may ever edit an already-finalized scorecard.
       // A user may update only their own non-finalized match, without finalizing it.
