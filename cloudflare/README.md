@@ -37,3 +37,17 @@ A successful verify returns a Firebase custom token and UID. The Android client 
 This Worker is an initial backend implementation, not yet deployed or connected to the Android app. Do not deploy until secrets are configured and the app integration is committed and reviewed. Test with MiniMoth test key first; a test key does not send real SMS. Switch to the live key only after explicit approval because MiniMoth charges when an OTP is dispatched.
 
 The app must not expose either secret. Never put the service-account JSON or MiniMoth API key in Android resources, source code, or the APK.
+
+
+## RCC app data features added
+
+- The Android app writes a minimal `publicProfiles/{uid}` directory record (display name and photo URL only) so signed-in RCC players can find one another for chat. Private email and phone data remain in `users/{uid}`.
+- Text and image chat messages are stored under `chats/{chatId}/messages`. Voice messages and audio/video calling are not part of this feature.
+- User blocks are stored under `users/{uid}/blocked/{otherUid}`; reports are written to `reports` and are readable by admins.
+- Profile images are stored at `profilePhotos/{uid}.jpg`; chat images are stored at `chatPhotos/{chatId}/{messageId}.jpg`.
+
+## Firebase rules deployment
+
+Before enabling these app features, publish the repository's `firestore.rules` to the project's Firestore Rules page and `storage.rules` to Firebase Storage Rules. Storage photo uploads are limited to authenticated owners / chat participants and image files under 5 MB. Do not loosen rules to public write access.
+
+Existing accounts are added to the minimal public player directory when they next open the updated app while signed in. New accounts are added after registration.
