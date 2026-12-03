@@ -826,7 +826,7 @@ class MainActivity : Activity() {
         addButton(accountScreen, "REMOVE PROFILE PHOTO") {
             cloudDb.collection("users").document(user.uid).get().addOnSuccessListener { profile ->
                 val oldKey = profile.getString("photoKey").orEmpty()
-                val clearProfile = {
+                val clearProfile: () -> Unit = {
                     cloudDb.collection("users").document(user.uid)
                         .set(mapOf("photoKey" to "", "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
                         .addOnSuccessListener {
@@ -835,6 +835,7 @@ class MainActivity : Activity() {
                             toast("Profile photo removed")
                         }
                         .addOnFailureListener { e -> toast("Could not remove photo: ${e.localizedMessage}") }
+                    Unit
                 }
                 if (oldKey.isBlank()) clearProfile()
                 else deleteMedia(oldKey, clearProfile)
