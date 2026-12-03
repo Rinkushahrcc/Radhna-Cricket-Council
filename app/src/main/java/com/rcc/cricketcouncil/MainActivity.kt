@@ -580,7 +580,7 @@ class MainActivity : Activity() {
                 val savedPhoto = profile.getString("photoUrl").orEmpty()
                 if (savedPhoto.isNotBlank()) loadProfilePhoto(savedPhoto, photoView)
                 val displayPhone = savedPhone.ifBlank { user.phoneNumber ?: "Not linked" }
-                accountInfo.text = "Mobile: $displayPhone\\nEmail: ${user.email ?: "Not linked"}\\nEmail verified: ${if (user.isEmailVerified) "Yes" else "No"}\\nAccount ID: ${user.uid}"
+                accountInfo.text = "Mobile: $displayPhone\nEmail: ${user.email ?: "Not linked"}\nEmail verified: ${if (user.isEmailVerified) "Yes" else "No"}\nAccount ID: ${user.uid}"
                 // MiniMoth-backed phone numbers are stored in the RCC profile, not Firebase Auth's phoneNumber field.
                 if (savedPhone.isBlank() && user.phoneNumber.isNullOrBlank()) {
                     val phoneInput = EditText(this).apply { hint = "Mobile number with country code, e.g. +919876543210"; inputType = 3; isSingleLine = true }
