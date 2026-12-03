@@ -15,6 +15,7 @@ import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.messaging.FirebaseMessaging
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import java.net.HttpURLConnection
@@ -71,7 +72,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         auth = FirebaseAuth.getInstance()
         loadPlayers()
-        if (auth.currentUser != null) { syncPublicProfile(); showDashboard() } else showLogin()
+        if (auth.currentUser != null) {
+            syncPublicProfile()
+            registerPushToken()
+            showDashboard()
+        } else showLogin()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -87,6 +92,16 @@ class MainActivity : Activity() {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             if (requestCode == profilePhotoRequestCode) uploadProfilePhoto(uri)
             else uploadChatPhoto(uri)
+        }
+    }
+
+    private fun registerPushToken() {
+        val user = auth.currentUser ?: return
+        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+            cloudDb.collection("users").document(user.uid)
+                .collection("deviceTokens").document(token)
+                .set(mapOf("token" to token,
+                    "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()))
         }
     }
 
@@ -288,6 +303,7 @@ class MainActivity : Activity() {
             .addOnSuccessListener {
                 pendingPhoneNumber = ""
                 syncPublicProfile()
+                registerPushToken()
                 toast("RCC login successful")
                 showDashboard()
             }
