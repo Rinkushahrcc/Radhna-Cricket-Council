@@ -43,7 +43,9 @@ service cloud.firestore {
             'uid', 'email', 'emailVerified', 'phoneNumber',
             'displayName', 'photoUrl', 'updatedAt'
           ])
-        && !request.resource.data.keys().hasAny(['role', 'isAdmin', 'isSuperAdmin']);
+        && !request.resource.data.keys().hasAny([
+          'role', 'isAdmin', 'isSuperAdmin'
+        ]);
 
       allow delete: if false;
     }
@@ -55,7 +57,8 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid == resource.data.ownerUid;
-      allow delete: if (signedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow delete: if (signedIn()
+        && resource.data.ownerUid == request.auth.uid) || isAdmin();
     }
 
     match /teams/{teamId} {
@@ -65,32 +68,46 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid == resource.data.ownerUid;
-      allow delete: if (signedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+      allow delete: if (signedIn()
+        && resource.data.ownerUid == request.auth.uid) || isAdmin();
     }
 
     match /matches/{matchId} {
       allow read: if signedIn();
 
-      // An admin can create a scorecard for the authenticated account.
-      allow create: if isAdmin()
+      // Any signed-in user may save their own already-finalized scorecard.
+      allow create: if signedIn()
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.finalizedBy == request.auth.uid
         && request.resource.data.status == 'FINALIZED';
 
-      // Only a Super Admin can change an already-finalized scorecard.
-      allow update: if isAdmin()
-        && (resource.data.status != 'FINALIZED' || isSuperAdmin())
-        && request.resource.data.ownerUid == resource.data.ownerUid;
+      // Only Super Admin may ever edit an already-finalized scorecard.
+      // A user may update only their own non-finalized match, without finalizing it.
+      allow update: if isSuperAdmin()
+        || (signedIn()
+          && resource.data.ownerUid == request.auth.uid
+          && resource.data.status != 'FINALIZED'
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.status != 'FINALIZED');
 
       allow delete: if isSuperAdmin();
     }
 
     match /matchAudit/{logId} {
-      allow read: if isAdmin();
-      allow create: if isAdmin()
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.actorUid == request.auth.uid);
+
+      // A user can add only a FINALIZE audit entry for a match
+      // created in the same atomic batch and owned by that user.
+      allow create: if signedIn()
         && request.resource.data.actorUid == request.auth.uid
-        && request.resource.data.action == 'FINALIZE';
+        && request.resource.data.action == 'FINALIZE'
+        && request.resource.data.matchId is string
+        && existsAfter(/databases/$(database)/documents/matches/$(request.resource.data.matchId))
+        && getAfter(/databases/$(database)/documents/matches/$(request.resource.data.matchId)).data.ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/matches/$(request.resource.data.matchId)).data.status == 'FINALIZED';
+
       allow update, delete: if false;
     }
 
