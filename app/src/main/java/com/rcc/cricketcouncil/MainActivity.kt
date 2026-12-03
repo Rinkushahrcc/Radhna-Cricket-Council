@@ -483,24 +483,26 @@ class MainActivity : Activity() {
         val chatId = activeChatId
         val otherUid = activeChatOtherUid
         if (chatId.isBlank() || otherUid.isBlank()) return
-        val messageRef = cloudDb.collection("chats").document(chatId).collection("messages").document()
+        val ids = listOf(user.uid, otherUid).sorted()
+        val threadRef = cloudDb.collection("chats").document(chatId)
+        val messageRef = threadRef.collection("messages").document()
         val storageRef = FirebaseStorage.getInstance().reference.child("chatPhotos/$chatId/${messageRef.id}.jpg")
         toast("Uploading photo...")
-        storageRef.putFile(uri).continueWithTask { task ->
-            if (!task.isSuccessful) throw task.exception ?: IllegalStateException("Upload failed")
-            storageRef.downloadUrl
-        }.addOnSuccessListener { url ->
-            val ids = listOf(user.uid, otherUid).sorted()
-            cloudDb.collection("chats").document(chatId).set(
-                mapOf("participants" to ids, "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()),
-                SetOptions.merge()
-            ).addOnSuccessListener {
-                messageRef.set(mapOf("senderUid" to user.uid, "text" to "", "photoUrl" to url.toString(),
-                    "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()))
-                    .addOnSuccessListener { toast("Photo sent") }
-                    .addOnFailureListener { e -> toast("Photo message failed: ${e.localizedMessage}") }
+        // Ensure the parent thread exists before Storage Rules check its participants.
+        threadRef.set(mapOf("participants" to ids,
+            "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
+            .addOnSuccessListener {
+                storageRef.putFile(uri).continueWithTask { task ->
+                    if (!task.isSuccessful) throw task.exception ?: IllegalStateException("Upload failed")
+                    storageRef.downloadUrl
+                }.addOnSuccessListener { url ->
+                    messageRef.set(mapOf("senderUid" to user.uid, "text" to "", "photoUrl" to url.toString(),
+                        "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()))
+                        .addOnSuccessListener { toast("Photo sent") }
+                        .addOnFailureListener { e -> toast("Photo message failed: ${e.localizedMessage}") }
+                }.addOnFailureListener { e -> toast("Photo upload failed: ${e.localizedMessage}") }
             }
-        }.addOnFailureListener { e -> toast("Photo upload failed: ${e.localizedMessage}") }
+            .addOnFailureListener { e -> toast("Could not open chat: ${e.localizedMessage}") }
     }
 
     private fun showDashboard() {
