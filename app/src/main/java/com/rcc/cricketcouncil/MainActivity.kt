@@ -119,7 +119,7 @@ class MainActivity : Activity() {
                 ?: "RCC Player"
             cloudDb.collection("publicProfiles").document(user.uid).set(
                 mapOf("uid" to user.uid, "displayName" to name,
-                    "photoUrl" to profile.getString("photoUrl").orEmpty(),
+                    "photoKey" to profile.getString("photoKey").orEmpty(),
                     "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()),
                 SetOptions.merge()
             )
@@ -521,7 +521,7 @@ class MainActivity : Activity() {
                 docs.forEach { doc ->
                     val sender = if (doc.getString("senderUid") == user.uid) "You" else otherName
                     val text = doc.getString("text").orEmpty()
-                    val photo = doc.getString("photoUrl").orEmpty()
+                    val photo = doc.getString("photoKey").orEmpty()
                     messageList.addView(TextView(this).apply {
                         this.text = "$sender: $text"
                         textSize = 14f
@@ -534,11 +534,7 @@ class MainActivity : Activity() {
                             scaleType = ImageView.ScaleType.CENTER_CROP
                         }
                         messageList.addView(image)
-                        FirebaseStorage.getInstance().getReferenceFromUrl(photo).getBytes(3L * 1024L * 1024L)
-                            .addOnSuccessListener { bytes ->
-                                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                if (bitmap != null) image.setImageBitmap(bitmap)
-                            }
+                        downloadMedia(photo, image)
                     }
                 }
                 messageScroll.post { messageScroll.fullScroll(View.FOCUS_DOWN) }
@@ -573,21 +569,16 @@ class MainActivity : Activity() {
         val ids = listOf(user.uid, otherUid).sorted()
         val threadRef = cloudDb.collection("chats").document(chatId)
         val messageRef = threadRef.collection("messages").document()
-        val storageRef = FirebaseStorage.getInstance().reference.child("chatPhotos/$chatId/${messageRef.id}.jpg")
-        toast("Uploading photo...")
-        // Ensure the parent thread exists before Storage Rules check its participants.
+        toast("Uploading chat photo...")
         threadRef.set(mapOf("participants" to ids,
             "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
             .addOnSuccessListener {
-                storageRef.putFile(uri).continueWithTask { task ->
-                    if (!task.isSuccessful) throw task.exception ?: IllegalStateException("Upload failed")
-                    storageRef.downloadUrl
-                }.addOnSuccessListener { url ->
-                    messageRef.set(mapOf("senderUid" to user.uid, "text" to "", "photoUrl" to url.toString(),
+                uploadMediaToWorker(uri, "chat", chatId) { key ->
+                    messageRef.set(mapOf("senderUid" to user.uid, "text" to "", "photoKey" to key,
                         "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()))
                         .addOnSuccessListener { toast("Photo sent") }
                         .addOnFailureListener { e -> toast("Photo message failed: ${e.localizedMessage}") }
-                }.addOnFailureListener { e -> toast("Photo upload failed: ${e.localizedMessage}") }
+                }
             }
             .addOnFailureListener { e -> toast("Could not open chat: ${e.localizedMessage}") }
     }
@@ -784,7 +775,7 @@ class MainActivity : Activity() {
             FirebaseStorage.getInstance().reference.child("profilePhotos/${user.uid}.jpg").delete()
                 .addOnSuccessListener {
                     cloudDb.collection("users").document(user.uid)
-                        .set(mapOf("photoUrl" to "", "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
+                        .set(mapOf("photoKey" to "", "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
                         .addOnSuccessListener {
                             photoView.setImageDrawable(null)
                             syncPublicProfile()
@@ -800,7 +791,7 @@ class MainActivity : Activity() {
         cloudDb.collection("users").document(user.uid).get()
             .addOnSuccessListener { profile ->
                 val savedPhone = profile.getString("phoneNumber").orEmpty()
-                val savedPhoto = profile.getString("photoUrl").orEmpty()
+                val savedPhoto = profile.getString("photoKey").orEmpty()
                 if (savedPhoto.isNotBlank()) loadProfilePhoto(savedPhoto, photoView)
                 val displayPhone = savedPhone.ifBlank { user.phoneNumber ?: "Not linked" }
                 accountInfo.text = "Mobile: $displayPhone\nEmail: ${user.email ?: "Not linked"}\nEmail verified: ${if (user.isEmailVerified) "Yes" else "No"}\nAccount ID: ${user.uid}"
