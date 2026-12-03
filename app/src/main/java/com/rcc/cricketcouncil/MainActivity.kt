@@ -772,16 +772,12 @@ class MainActivity : Activity() {
             startActivityForResult(intent, profilePhotoRequestCode)
         }
         addButton(accountScreen, "REMOVE PROFILE PHOTO") {
-            FirebaseStorage.getInstance().reference.child("profilePhotos/${user.uid}.jpg").delete()
+            cloudDb.collection("users").document(user.uid)
+                .set(mapOf("photoKey" to "", "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
                 .addOnSuccessListener {
-                    cloudDb.collection("users").document(user.uid)
-                        .set(mapOf("photoKey" to "", "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
-                        .addOnSuccessListener {
-                            photoView.setImageDrawable(null)
-                            syncPublicProfile()
-                            toast("Profile photo removed")
-                        }
-                        .addOnFailureListener { e -> toast("Could not update profile: ${e.localizedMessage}") }
+                    photoView.setImageDrawable(null)
+                    syncPublicProfile()
+                    toast("Profile photo removed")
                 }
                 .addOnFailureListener { e -> toast("Could not remove photo: ${e.localizedMessage}") }
         }
