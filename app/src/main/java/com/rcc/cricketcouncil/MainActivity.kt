@@ -200,9 +200,10 @@ class MainActivity : Activity() {
             "uid" to user.uid,
             "email" to (user.email ?: ""),
             "emailVerified" to user.isEmailVerified,
-            "phoneNumber" to verifiedPhone,
             "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
         )
+        // Do not overwrite an already-linked MiniMoth phone with an empty Firebase Auth phone field.
+        if (verifiedPhone.isNotBlank()) profile["phoneNumber"] = verifiedPhone
         cloudDb.collection("users").document(user.uid).set(profile, SetOptions.merge())
             .addOnSuccessListener { pendingPhoneNumber = ""; toast("RCC login successful"); showDashboard() }
             .addOnFailureListener { e -> toast("Profile save failed: ${e.localizedMessage}") }
