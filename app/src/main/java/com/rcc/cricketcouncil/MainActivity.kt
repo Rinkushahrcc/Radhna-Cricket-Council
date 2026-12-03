@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
@@ -22,6 +23,7 @@ class MainActivity : Activity() {
     private val cloudDb by lazy { FirebaseFirestore.getInstance() }
     private var verificationId: String? = null
     private var pendingPhoneNumber: String = ""
+    private var linkPhoneToCurrentAccount: Boolean = false
     private val playerPrefs by lazy { getSharedPreferences("rcc_players", MODE_PRIVATE) }
     private val settingsPrefs by lazy { getSharedPreferences("rcc_settings", MODE_PRIVATE) }
     private fun isHindi(): Boolean = settingsPrefs.getString("language", "en") == "hi"
@@ -93,8 +95,9 @@ class MainActivity : Activity() {
             .show()
     }
     private fun showLogin() {
+        linkPhoneToCurrentAccount = false
         root = newScreen("RADHNA CRICKET COUNCIL")
-        root.addView(TextView(this).apply { text = "Login with mobile number"; textSize = 17f; setTextColor(Color.DKGRAY) })
+        root.addView(TextView(this).apply { text = "LOGIN WITH MOBILE OTP"; textSize = 17f; setTextColor(Color.DKGRAY) })
         val phoneInput = EditText(this).apply { hint = "Mobile number with country code, e.g. +919876543210"; inputType = 3; isSingleLine = true }
         val otpInput = EditText(this).apply { hint = "6-digit OTP"; inputType = 2; isSingleLine = true }
         root.addView(phoneInput)
@@ -111,7 +114,95 @@ class MainActivity : Activity() {
             else if (code.length != 6) toast("Enter the 6-digit OTP")
             else completePhoneLogin(PhoneAuthProvider.getCredential(id, code))
         }
+
+        root.addView(TextView(this).apply {
+            text = "OR LOGIN WITH EMAIL"
+            textSize = 17f
+            setTextColor(Color.DKGRAY)
+            setPadding(0, dp(18), 0, dp(6))
+        })
+        val emailInput = EditText(this).apply { hint = "Email address"; inputType = android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS or android.text.InputType.TYPE_CLASS_TEXT; isSingleLine = true }
+        val passwordInput = EditText(this).apply { hint = "Password (minimum 6 characters)"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD; isSingleLine = true }
+        root.addView(emailInput)
+        root.addView(passwordInput)
+        addButton(root, "LOGIN WITH EMAIL") {
+            val email = emailInput.text.toString().trim()
+            val password = passwordInput.text.toString()
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches() || password.isBlank()) {
+                toast("Enter a valid email and password")
+            } else {
+                auth.signInWithEmailAndPassword(email, password).addOnCompleteListener(this) { task ->
+                    if (!task.isSuccessful) {
+                        toast("Email login failed: ${task.exception?.localizedMessage ?: "Please check details"}")
+                    } else {
+                        val user = auth.currentUser
+                        if (user?.isEmailVerified == true) saveUserProfileAndOpenDashboard()
+                        else {
+                            user?.sendEmailVerification()
+                            toast("Please verify your email. Verification link sent.")
+                            showEmailVerificationScreen()
+                        }
+                    }
+                }
+            }
+        }
+        addButton(root, "CREATE EMAIL ACCOUNT") {
+            val email = emailInput.text.toString().trim()
+            val password = passwordInput.text.toString()
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) toast("Enter a valid email")
+            else if (password.length < 6) toast("Password must be at least 6 characters")
+            else auth.createUserWithEmailAndPassword(email, password).addOnCompleteListener(this) { task ->
+                if (!task.isSuccessful) toast("Registration failed: ${task.exception?.localizedMessage ?: "Please try again"}")
+                else {
+                    auth.currentUser?.sendEmailVerification()?.addOnCompleteListener {
+                        toast("Account created. Verify your email using the link sent.")
+                        showEmailVerificationScreen()
+                    }
+                }
+            }
+        }
+        addButton(root, "FORGOT PASSWORD") {
+            val email = emailInput.text.toString().trim()
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) toast("Enter your email address first")
+            else auth.sendPasswordResetEmail(email).addOnCompleteListener { task ->
+                toast(if (task.isSuccessful) "Password reset link sent to your email" else "Reset failed: ${task.exception?.localizedMessage}")
+            }
+        }
         setContentView(root)
+    }
+
+    private fun showEmailVerificationScreen() {
+        root = newScreen("VERIFY YOUR EMAIL")
+        root.addView(TextView(this).apply {
+            text = "Open the verification email, tap its link, then return here and continue."
+            textSize = 16f
+            setTextColor(Color.DKGRAY)
+            setPadding(0, dp(16), 0, dp(16))
+        })
+        addButton(root, "I HAVE VERIFIED MY EMAIL - CONTINUE") {
+            val user = auth.currentUser
+            if (user == null) showLogin()
+            else user.reload().addOnCompleteListener {
+                if (auth.currentUser?.isEmailVerified == true) saveUserProfileAndOpenDashboard()
+                else toast("Email is not verified yet. Open the email link first.")
+            }
+        }
+        addButton(root, "BACK TO LOGIN") { auth.signOut(); showLogin() }
+        setContentView(root)
+    }
+
+    private fun saveUserProfileAndOpenDashboard() {
+        val user = auth.currentUser ?: return showLogin()
+        val profile = hashMapOf<String, Any>(
+            "uid" to user.uid,
+            "email" to (user.email ?: ""),
+            "emailVerified" to user.isEmailVerified,
+            "phoneNumber" to (user.phoneNumber ?: ""),
+            "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+        )
+        cloudDb.collection("users").document(user.uid).set(profile, SetOptions.merge())
+            .addOnSuccessListener { toast("RCC login successful"); showDashboard() }
+            .addOnFailureListener { e -> toast("Profile save failed: ${e.localizedMessage}") }
     }
 
     private fun requestPhoneOtp(phone: String) {
@@ -131,13 +222,22 @@ class MainActivity : Activity() {
     }
 
     private fun completePhoneLogin(credential: PhoneAuthCredential) {
+        val current = auth.currentUser
+        if (linkPhoneToCurrentAccount && current != null) {
+            current.linkWithCredential(credential).addOnCompleteListener(this) { task ->
+                linkPhoneToCurrentAccount = false
+                if (!task.isSuccessful) {
+                    toast("Phone linking failed: ${task.exception?.localizedMessage ?: "This number may belong to another account"}")
+                } else {
+                    saveUserProfileAndOpenDashboard()
+                    toast("Mobile number linked to this account")
+                }
+            }
+            return
+        }
         auth.signInWithCredential(credential).addOnCompleteListener(this) { task ->
             if (!task.isSuccessful) { toast("Login failed: " + (task.exception?.localizedMessage ?: "Check OTP")); return@addOnCompleteListener }
-            val user = auth.currentUser ?: return@addOnCompleteListener
-            val profile = hashMapOf<String, Any>("uid" to user.uid, "phoneNumber" to (user.phoneNumber ?: pendingPhoneNumber), "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp())
-            cloudDb.collection("users").document(user.uid).set(profile, SetOptions.merge()).addOnCompleteListener {
-                toast("RCC login successful"); showDashboard()
-            }
+            saveUserProfileAndOpenDashboard()
         }
     }
 
@@ -159,11 +259,57 @@ class MainActivity : Activity() {
         if (user == null) { showLogin(); return }
         root = newScreen(label("MY ACCOUNT", "मेरा अकाउंट"))
         root.addView(TextView(this).apply {
-            text = label("Mobile number: ${user.phoneNumber ?: "Not available"}\nAccount ID: ${user.uid}", "मोबाइल नंबर: ${user.phoneNumber ?: "उपलब्ध नहीं"}\nअकाउंट आईडी: ${user.uid}")
+            text = "Mobile: ${user.phoneNumber ?: "Not linked"}\nEmail: ${user.email ?: "Not linked"}\nEmail verified: ${if (user.isEmailVerified) "Yes" else "No"}\nAccount ID: ${user.uid}"
             textSize = 16f
             setTextColor(Color.DKGRAY)
             setPadding(0, dp(16), 0, dp(16))
         })
+        if (user.email.isNullOrBlank()) {
+            val emailInput = EditText(this).apply { hint = "Email address"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS }
+            val passwordInput = EditText(this).apply { hint = "Create password (minimum 6 characters)"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+            root.addView(TextView(this).apply { text = "LINK EMAIL TO THIS ACCOUNT"; setTextColor(Color.DKGRAY); textSize = 16f })
+            root.addView(emailInput)
+            root.addView(passwordInput)
+            addButton(root, "LINK EMAIL & SEND VERIFICATION") {
+                val email = emailInput.text.toString().trim()
+                val password = passwordInput.text.toString()
+                if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) toast("Enter a valid email")
+                else if (password.length < 6) toast("Password must be at least 6 characters")
+                else {
+                    val credential = EmailAuthProvider.getCredential(email, password)
+                    auth.currentUser?.linkWithCredential(credential)?.addOnCompleteListener(this) { task ->
+                        if (!task.isSuccessful) toast("Email linking failed: ${task.exception?.localizedMessage ?: "Please try another email"}")
+                        else auth.currentUser?.sendEmailVerification()?.addOnCompleteListener {
+                            toast("Email linked. Verify it using the link sent.")
+                            showMyAccount()
+                        }
+                    }
+                }
+            }
+        }
+        if (user.phoneNumber.isNullOrBlank()) {
+            val phoneInput = EditText(this).apply { hint = "Mobile number with country code, e.g. +919876543210"; inputType = 3; isSingleLine = true }
+            val otpInput = EditText(this).apply { hint = "6-digit OTP"; inputType = 2; isSingleLine = true }
+            root.addView(TextView(this).apply { text = "LINK MOBILE NUMBER TO THIS ACCOUNT"; setTextColor(Color.DKGRAY); textSize = 16f; setPadding(0, dp(12), 0, 0) })
+            root.addView(phoneInput)
+            addButton(root, "SEND PHONE LINK OTP") {
+                val phone = phoneInput.text.toString().trim().replace(" ", "")
+                if (!phone.startsWith("+") || phone.length !in 9..16) toast("Enter number with country code")
+                else {
+                    pendingPhoneNumber = phone
+                    linkPhoneToCurrentAccount = true
+                    requestPhoneOtp(phone)
+                }
+            }
+            root.addView(otpInput)
+            addButton(root, "VERIFY OTP & LINK MOBILE") {
+                val id = verificationId
+                val code = otpInput.text.toString().trim()
+                if (id == null) toast("First tap SEND PHONE LINK OTP")
+                else if (code.length != 6) toast("Enter the 6-digit OTP")
+                else completePhoneLogin(PhoneAuthProvider.getCredential(id, code))
+            }
+        }
         addButton(root, label("BACK", "वापस")) { showDashboard() }
         setContentView(root)
     }
