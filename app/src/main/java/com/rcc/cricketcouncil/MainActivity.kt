@@ -541,12 +541,22 @@ class MainActivity : Activity() {
         cloudDb.collection("matches").whereEqualTo("ownerUid", user.uid).get()
             .addOnSuccessListener { snapshot ->
                 val all = snapshot.documents
-                val scheme = all.filter { it.getString("matchType") == "SCHEME_MATCH" && it.getString("batsman").equals(playerName, true) }
+                // Scheme practice is kept separate; unverified Limited Over/Test cards never enter career totals.
+                val scheme = all.filter {
+                    it.getString("matchType") == "SCHEME_MATCH" &&
+                        it.getBoolean("practiceOnly") == true &&
+                        it.getString("batsman").equals(playerName, true)
+                }
                 val schemeRuns = scheme.sumOf { it.getLong("runs")?.toInt() ?: 0 }
                 val schemeWins = scheme.count { (it.getString("result") ?: "").contains("WIN", true) }
+                val official = all.filter {
+                    it.getString("status") == "FINALIZED" &&
+                        it.getString("matchCategory") == "OFFICIAL" &&
+                        it.getBoolean("countsTowardOfficialStats") == true
+                }
                 fun batting(type: String): String {
                     var innings = 0; var runs = 0; var balls = 0; var fours = 0; var sixes = 0
-                    all.filter { it.getString("matchType") == type }.forEach { doc ->
+                    official.filter { it.getString("matchType") == type }.forEach { doc ->
                         val map = doc.get("battingFigures") as? Map<*, *> ?: return@forEach
                         val row = map[playerName] as? List<*> ?: return@forEach
                         innings++
@@ -559,7 +569,7 @@ class MainActivity : Activity() {
                 }
                 fun bowling(type: String): String {
                     var wickets = 0; var conceded = 0; var balls = 0
-                    all.filter { it.getString("matchType") == type }.forEach { doc ->
+                    official.filter { it.getString("matchType") == type }.forEach { doc ->
                         val map = doc.get("bowlingFigures") as? Map<*, *> ?: return@forEach
                         val row = map[playerName] as? List<*> ?: return@forEach
                         conceded += (row.getOrNull(0) as? Number)?.toInt() ?: 0
@@ -568,9 +578,9 @@ class MainActivity : Activity() {
                     }
                     return "Wickets: $wickets | Runs conceded: $conceded | Overs: ${balls / 6}.${balls % 6}"
                 }
-                val limited = all.count { it.getString("matchType") == "LIMITED_OVER_MATCH" }
-                val tests = all.count { it.getString("matchType") == "TEST_MATCH" }
-                details.text = "SCHEME PRACTICE STATS\\nMatches: ${scheme.size} | Runs: $schemeRuns | Wins: $schemeWins\\n\\nLIMITED OVER CAREER\\nMatches saved: $limited\\nBatting: ${batting("LIMITED_OVER_MATCH")}\\nBowling: ${bowling("LIMITED_OVER_MATCH")}\\n\\nTEST MATCH CAREER\\nMatches saved: $tests\\nBatting: ${batting("TEST_MATCH")}\\nBowling: ${bowling("TEST_MATCH")}\\n\\nLimited Over/Test totals include only their own match type."
+                val limited = official.count { it.getString("matchType") == "LIMITED_OVER_MATCH" }
+                val tests = official.count { it.getString("matchType") == "TEST_MATCH" }
+                details.text = "SCHEME PRACTICE STATS\\nMatches: ${scheme.size} | Runs: $schemeRuns | Wins: $schemeWins\\n\\nLIMITED OVER CAREER\\nVerified matches: $limited\\nBatting: ${batting("LIMITED_OVER_MATCH")}\\nBowling: ${bowling("LIMITED_OVER_MATCH")}\\n\\nTEST MATCH CAREER\\nVerified matches: $tests\\nBatting: ${batting("TEST_MATCH")}\\nBowling: ${bowling("TEST_MATCH")}\\n\\nOnly QR-verified official matches count toward Limited Over/Test career stats."
             }
             .addOnFailureListener { e -> details.text = "Could not load stats: ${e.localizedMessage}" }
     }
