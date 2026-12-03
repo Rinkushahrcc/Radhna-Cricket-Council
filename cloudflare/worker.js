@@ -171,6 +171,42 @@ async function mediaUpload(request, env) {
   await env.RCC_MEDIA.put(key, bytes, { httpMetadata: { contentType: mime } });
   return json({ ok: true, key });
 }
+async function notifyChat(request, env) {
+  const senderUid = await verifyBearerUid(request, env);
+  const body = await request.json();
+  const chatId = String(body.chatId || "");
+  const preview = String(body.preview || "Sent a photo").slice(0, 120);
+  if (!chatId) return json({ error: "CHAT_REQUIRED" }, 400);
+  const adminToken = await googleAccessToken(env, ["https://www.googleapis.com/auth/datastore"]);
+  const chat = await firestoreRequest(env, "chats/" + encodeURIComponent(chatId), "GET", adminToken);
+  const participants = chat?.fields?.participants?.arrayValue?.values?.map(v => v.stringValue) || [];
+  if (participants.length !== 2 || !participants.includes(senderUid)) return json({ error: "CHAT_FORBIDDEN" }, 403);
+  const recipientUid = participants.find(x => x !== senderUid);
+  const blockedBySender = await firestoreRequest(env, `users/${senderUid}/blocked/${recipientUid}`, "GET", adminToken);
+  const blockedSender = await firestoreRequest(env, `users/${recipientUid}/blocked/${senderUid}`, "GET", adminToken);
+  if (blockedBySender || blockedSender) return json({ ok: true, sent: 0 });
+  const tokenUrl = `${FIRESTORE}/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${recipientUid}/deviceTokens?pageSize=100`;
+  const tokenResponse = await fetch(tokenUrl, { headers: { authorization: "Bearer " + adminToken } });
+  const tokenData = await tokenResponse.json().catch(() => ({}));
+  if (!tokenResponse.ok) throw new Error("DEVICE_TOKEN_LOOKUP_FAILED");
+  const deviceTokens = (tokenData.documents || []).map(d => d.fields?.token?.stringValue).filter(Boolean);
+  if (!deviceTokens.length) return json({ ok: true, sent: 0 });
+  const fcmToken = await googleAccessToken(env, ["https://www.googleapis.com/auth/firebase.messaging"]);
+  let sent = 0;
+  for (const deviceToken of deviceTokens) {
+    const response = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, {
+      method: "POST",
+      headers: { authorization: "Bearer " + fcmToken, "content-type": "application/json" },
+      body: JSON.stringify({ message: {
+        token: deviceToken,
+        notification: { title: "RCC message", body: preview },
+        data: { type: "chat", chatId }
+      }})
+    });
+    if (response.ok) sent++;
+  }
+  return json({ ok: true, sent });
+}
 async function mediaDelete(request, env) {
   if (!env.RCC_MEDIA) return json({ error: "MEDIA_BUCKET_NOT_CONFIGURED" }, 503);
   const uid = await verifyBearerUid(request, env);
@@ -222,6 +258,13 @@ async function handle(request, env) {
     catch (error) {
       const code = String(error?.message || "");
       return json({ error: code === "UNAUTHORIZED" ? code : "MEDIA_UPLOAD_FAILED" }, code === "UNAUTHORIZED" ? 401 : 500);
+    }
+  }
+  if (url.pathname === "/notify/chat" && request.method === "POST") {
+    try { return await notifyChat(request, env); }
+    catch (error) {
+      const code = String(error?.message || "");
+      return json({ error: code === "UNAUTHORIZED" ? code : "NOTIFICATION_FAILED" }, code === "UNAUTHORIZED" ? 401 : 500);
     }
   }
   if (url.pathname === "/media/delete" && request.method === "POST") {
@@ -293,7 +336,7 @@ async function handle(request, env) {
 function corsHeaders(env) {
   return {
     "access-control-allow-origin": env.ALLOWED_ORIGIN || "*",
-    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "content-type",
     "access-control-max-age": "86400"
   };
