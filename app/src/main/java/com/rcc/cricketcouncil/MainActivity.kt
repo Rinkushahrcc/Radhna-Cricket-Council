@@ -281,19 +281,62 @@ class MainActivity : Activity() {
         val user = auth.currentUser
         if (user == null) { showLogin(); return }
         root = newScreen(label("MY ACCOUNT", "मेरा अकाउंट"))
-        root.addView(TextView(this).apply {
-            text = "Mobile: ${user.phoneNumber ?: "Not linked"}\nEmail: ${user.email ?: "Not linked"}\nEmail verified: ${if (user.isEmailVerified) "Yes" else "No"}\nAccount ID: ${user.uid}"
+        val accountScreen = root
+        val accountInfo = TextView(this).apply {
+            text = "Loading account details..."
             textSize = 16f
             setTextColor(Color.DKGRAY)
             setPadding(0, dp(16), 0, dp(16))
-        })
+        }
+        accountScreen.addView(accountInfo)
+        val phoneSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        accountScreen.addView(phoneSection)
+
+        cloudDb.collection("users").document(user.uid).get()
+            .addOnSuccessListener { profile ->
+                val savedPhone = profile.getString("phoneNumber").orEmpty()
+                val displayPhone = savedPhone.ifBlank { user.phoneNumber ?: "Not linked" }
+                accountInfo.text = "Mobile: $displayPhone\\nEmail: ${user.email ?: "Not linked"}\\nEmail verified: ${if (user.isEmailVerified) "Yes" else "No"}\\nAccount ID: ${user.uid}"
+                // MiniMoth-backed phone numbers are stored in the RCC profile, not Firebase Auth's phoneNumber field.
+                if (savedPhone.isBlank() && user.phoneNumber.isNullOrBlank()) {
+                    val phoneInput = EditText(this).apply { hint = "Mobile number with country code, e.g. +919876543210"; inputType = 3; isSingleLine = true }
+                    val otpInput = EditText(this).apply { hint = "6-digit OTP"; inputType = 2; isSingleLine = true }
+                    phoneSection.addView(TextView(this).apply {
+                        text = "LINK MOBILE NUMBER TO THIS ACCOUNT"
+                        setTextColor(Color.DKGRAY)
+                        textSize = 16f
+                        setPadding(0, dp(12), 0, 0)
+                    })
+                    phoneSection.addView(phoneInput)
+                    addButton(phoneSection, "SEND PHONE LINK OTP") {
+                        val phone = phoneInput.text.toString().trim().replace(" ", "")
+                        if (!phone.startsWith("+") || phone.length !in 9..16) toast("Enter number with country code")
+                        else {
+                            pendingPhoneNumber = phone
+                            linkPhoneToCurrentAccount = true
+                            requestPhoneOtp(phone)
+                        }
+                    }
+                    phoneSection.addView(otpInput)
+                    addButton(phoneSection, "VERIFY OTP & LINK MOBILE") {
+                        val code = otpInput.text.toString().trim()
+                        if (verificationId == null) toast("First tap SEND PHONE LINK OTP")
+                        else if (code.length != 6) toast("Enter the 6-digit OTP")
+                        else verifyMiniMothOtp(pendingPhoneNumber, code)
+                    }
+                }
+            }
+            .addOnFailureListener { e ->
+                accountInfo.text = "Could not load account details: ${e.localizedMessage}"
+            }
+
         if (user.email.isNullOrBlank()) {
             val emailInput = EditText(this).apply { hint = "Email address"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS }
             val passwordInput = EditText(this).apply { hint = "Create password (minimum 6 characters)"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
-            root.addView(TextView(this).apply { text = "LINK EMAIL TO THIS ACCOUNT"; setTextColor(Color.DKGRAY); textSize = 16f })
-            root.addView(emailInput)
-            root.addView(passwordInput)
-            addButton(root, "LINK EMAIL & SEND VERIFICATION") {
+            accountScreen.addView(TextView(this).apply { text = "LINK EMAIL TO THIS ACCOUNT"; setTextColor(Color.DKGRAY); textSize = 16f })
+            accountScreen.addView(emailInput)
+            accountScreen.addView(passwordInput)
+            addButton(accountScreen, "LINK EMAIL & SEND VERIFICATION") {
                 val email = emailInput.text.toString().trim()
                 val password = passwordInput.text.toString()
                 if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) toast("Enter a valid email")
@@ -310,31 +353,8 @@ class MainActivity : Activity() {
                 }
             }
         }
-        if (user.phoneNumber.isNullOrBlank()) {
-            val phoneInput = EditText(this).apply { hint = "Mobile number with country code, e.g. +919876543210"; inputType = 3; isSingleLine = true }
-            val otpInput = EditText(this).apply { hint = "6-digit OTP"; inputType = 2; isSingleLine = true }
-            root.addView(TextView(this).apply { text = "LINK MOBILE NUMBER TO THIS ACCOUNT"; setTextColor(Color.DKGRAY); textSize = 16f; setPadding(0, dp(12), 0, 0) })
-            root.addView(phoneInput)
-            addButton(root, "SEND PHONE LINK OTP") {
-                val phone = phoneInput.text.toString().trim().replace(" ", "")
-                if (!phone.startsWith("+") || phone.length !in 9..16) toast("Enter number with country code")
-                else {
-                    pendingPhoneNumber = phone
-                    linkPhoneToCurrentAccount = true
-                    requestPhoneOtp(phone)
-                }
-            }
-            root.addView(otpInput)
-            addButton(root, "VERIFY OTP & LINK MOBILE") {
-                val id = verificationId
-                val code = otpInput.text.toString().trim()
-                if (id == null) toast("First tap SEND PHONE LINK OTP")
-                else if (code.length != 6) toast("Enter the 6-digit OTP")
-                else verifyMiniMothOtp(pendingPhoneNumber, code)
-            }
-        }
-        addButton(root, label("BACK", "वापस")) { showDashboard() }
-        setContentView(root)
+        addButton(accountScreen, label("BACK", "वापस")) { showDashboard() }
+        setContentView(accountScreen)
     }
 
     private fun showSettings() {
