@@ -41,7 +41,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly([
             'uid', 'email', 'emailVerified', 'phoneNumber',
-            'displayName', 'photoUrl', 'updatedAt'
+            'displayName', 'photoUrl', 'photoKey', 'updatedAt'
           ])
         && !request.resource.data.keys().hasAny([
           'role', 'isAdmin', 'isSuperAdmin'
@@ -56,7 +56,7 @@ service cloud.firestore {
       allow create, update: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.uid == uid
-        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'updatedAt']);
+        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'photoKey', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -96,11 +96,11 @@ service cloud.firestore {
           && request.resource.data.senderUid == request.auth.uid
           && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/blocked/$(otherParticipant()))
           && !exists(/databases/$(database)/documents/users/$(otherParticipant())/blocked/$(request.auth.uid))
-          && request.resource.data.keys().hasOnly(['senderUid', 'text', 'photoUrl', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['senderUid', 'text', 'photoUrl', 'photoKey', 'createdAt'])
           && (
             (request.resource.data.text is string && request.resource.data.text.size() > 0
               && request.resource.data.text.size() <= 4000)
-            || (request.resource.data.photoUrl is string && request.resource.data.photoUrl.size() > 0)
+            || (request.resource.data.photoUrl is string && request.resource.data.photoUrl.size() > 0) || (request.resource.data.photoKey is string && request.resource.data.photoKey.size() > 0)
           );
         allow update, delete: if false;
       }
