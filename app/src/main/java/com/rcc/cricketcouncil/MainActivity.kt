@@ -20,6 +20,11 @@ import java.util.concurrent.Executors
 import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONObject
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatWriter
+import com.journeyapps.barcodescanner.BarcodeEncoder
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
@@ -35,6 +40,7 @@ class MainActivity : Activity() {
     private val chatPhotoRequestCode = 7402
     private var activeChatId: String = ""
     private var activeChatOtherUid: String = ""
+    private var activeInviteListener: com.google.firebase.firestore.ListenerRegistration? = null
     private val playerPrefs by lazy { getSharedPreferences("rcc_players", MODE_PRIVATE) }
     private val settingsPrefs by lazy { getSharedPreferences("rcc_settings", MODE_PRIVATE) }
     private fun isHindi(): Boolean = settingsPrefs.getString("language", "en") == "hi"
@@ -69,6 +75,12 @@ class MainActivity : Activity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val qrResult = com.journeyapps.barcodescanner.IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (qrResult != null) {
+            if (qrResult.contents.isNullOrBlank()) toast("QR scan cancelled")
+            else confirmMatchInvite(qrResult.contents)
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
         if ((requestCode == profilePhotoRequestCode || requestCode == chatPhotoRequestCode) && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
@@ -513,6 +525,155 @@ class MainActivity : Activity() {
             .addOnFailureListener { e -> toast("Could not open chat: ${e.localizedMessage}") }
     }
 
+    private fun showMatchQrMenu() {
+        root = newScreen("OFFICIAL MATCH QR VERIFICATION")
+        addButton(root, "CREATE MATCH QR") { createMatchInvite() }
+        addButton(root, "SCAN OPPONENT QR") {
+            val options = ScanOptions().apply {
+                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                setPrompt("Scan the QR shown by the other captain")
+                setBeepEnabled(false)
+                setOrientationLocked(false)
+            }
+            com.journeyapps.barcodescanner.IntentIntegrator(this).apply {
+                setDesiredBarcodeFormats(com.journeyapps.barcodescanner.IntentIntegrator.QR_CODE_TYPES)
+                setPrompt("Scan the QR shown by the other captain")
+                setBeepEnabled(false)
+                setOrientationLocked(false)
+            }.initiateScan()
+        }
+        addButton(root, "BACK TO DASHBOARD") { showDashboard() }
+        setContentView(root)
+    }
+
+    private fun createMatchInvite() {
+        val user = auth.currentUser ?: return showLogin()
+        cloudDb.collection("teams").whereEqualTo("ownerUid", user.uid).get()
+            .addOnSuccessListener { snapshot ->
+                val teams = snapshot.documents.filter {
+                    (it.get("playingXI") as? List<*>)?.isNotEmpty() == true
+                }
+                if (teams.size < 2) {
+                    toast("Create two teams and save their Playing XI first")
+                    return@addOnSuccessListener
+                }
+                val names = teams.map { it.getString("teamName") ?: "Team" }
+                val teamA = Spinner(this).apply {
+                    adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, names)
+                }
+                val teamB = Spinner(this).apply {
+                    adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, names)
+                    setSelection(1)
+                }
+                val type = Spinner(this).apply {
+                    adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                        listOf("LIMITED_OVER_MATCH", "TEST_MATCH"))
+                }
+                val layout = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(this@MainActivity).apply { text = "Team 1"; setTextColor(Color.DKGRAY) })
+                    addView(teamA)
+                    addView(TextView(this@MainActivity).apply { text = "Team 2"; setTextColor(Color.DKGRAY) })
+                    addView(teamB)
+                    addView(TextView(this@MainActivity).apply { text = "Match type"; setTextColor(Color.DKGRAY) })
+                    addView(type)
+                }
+                AlertDialog.Builder(this).setTitle("Create one-time match QR").setView(layout)
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("CREATE QR") { _, _ ->
+                        val a = teamA.selectedItemPosition
+                        val b = teamB.selectedItemPosition
+                        if (a == b) { toast("Choose two different teams"); return@setPositiveButton }
+                        val inviteId = java.util.UUID.randomUUID().toString()
+                        val doc = hashMapOf<String, Any>(
+                            "createdBy" to user.uid,
+                            "teamA" to names[a],
+                            "teamAXI" to (teams[a].get("playingXI") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                            "teamB" to names[b],
+                            "teamBXI" to (teams[b].get("playingXI") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                            "matchType" to type.selectedItem.toString(),
+                            "status" to "PENDING",
+                            "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                            "expiresAt" to com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + 10 * 60 * 1000))
+                        )
+                        cloudDb.collection("matchInvites").document(inviteId).set(doc)
+                            .addOnSuccessListener { showInviteQr(inviteId, names[a], names[b], type.selectedItem.toString()) }
+                            .addOnFailureListener { e -> toast("Could not create QR: ${e.localizedMessage}") }
+                    }.show()
+            }
+            .addOnFailureListener { e -> toast("Could not load teams: ${e.localizedMessage}") }
+    }
+
+    private fun showInviteQr(inviteId: String, teamA: String, teamB: String, type: String) {
+        val payload = "RCCMATCH:$inviteId"
+        try {
+            val bitmap = BarcodeEncoder().createBitmap(
+                MultiFormatWriter().encode(payload, BarcodeFormat.QR_CODE, 720, 720)
+            )
+            val image = ImageView(this).apply {
+                setImageBitmap(bitmap)
+                adjustViewBounds = true
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+            }
+            val info = TextView(this).apply {
+                text = "$teamA vs $teamB\n$type\nAsk the opposing captain to scan within 10 minutes."
+                setTextColor(Color.DKGRAY)
+                gravity = Gravity.CENTER
+            }
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(info)
+                addView(image)
+            }
+            val dialog = AlertDialog.Builder(this).setTitle("One-time RCC Match QR")
+                .setView(content).setNegativeButton("CLOSE", null).create()
+            dialog.show()
+            activeInviteListener?.remove()
+            activeInviteListener = cloudDb.collection("matchInvites").document(inviteId)
+                .addSnapshotListener(this) { snap, error ->
+                    if (error == null && snap?.getString("status") == "CONFIRMED") {
+                        info.text = "$teamA vs $teamB\n$type\nOpponent captain confirmed.\nThis match is confirmed but will remain unverified until trusted server validation."
+                    }
+                }
+        } catch (e: Exception) {
+            toast("Could not generate match QR: ${e.localizedMessage}")
+        }
+    }
+
+    private fun confirmMatchInvite(contents: String) {
+        val user = auth.currentUser ?: return showLogin()
+        if (!contents.startsWith("RCCMATCH:")) { toast("This is not a valid RCC match QR"); return }
+        val inviteId = contents.removePrefix("RCCMATCH:")
+        if (inviteId.isBlank()) { toast("Invalid match QR"); return }
+        val ref = cloudDb.collection("matchInvites").document(inviteId)
+        ref.get().addOnSuccessListener { invite ->
+            if (!invite.exists()) { toast("Match QR not found"); return@addOnSuccessListener }
+            val creator = invite.getString("createdBy").orEmpty()
+            val expiry = invite.getTimestamp("expiresAt")
+            val status = invite.getString("status")
+            if (creator == user.uid) { toast("A different captain must scan this QR"); return@addOnSuccessListener }
+            if (expiry == null || expiry.toDate().time < System.currentTimeMillis()) {
+                toast("This match QR has expired"); return@addOnSuccessListener
+            }
+            if (status != "PENDING") { toast("This match QR has already been used"); return@addOnSuccessListener }
+            val summary = "Match: ${invite.getString("teamA")} vs ${invite.getString("teamB")}\n" +
+                "Type: ${invite.getString("matchType")}\n" +
+                "Team 1 XI: ${(invite.get("teamAXI") as? List<*>)?.joinToString(", ")}\n" +
+                "Team 2 XI: ${(invite.get("teamBXI") as? List<*>)?.joinToString(", ")}"
+            AlertDialog.Builder(this).setTitle("Review match setup").setMessage(summary)
+                .setNegativeButton("REJECT", null)
+                .setPositiveButton("CONFIRM") { _, _ ->
+                    ref.update(
+                        mapOf("status" to "CONFIRMED", "confirmedBy" to user.uid,
+                            "confirmedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp())
+                    ).addOnSuccessListener {
+                        toast("Match setup confirmed. It is not yet counted as official.")
+                        showDashboard()
+                    }.addOnFailureListener { e -> toast("Confirmation failed: ${e.localizedMessage}") }
+                }.show()
+        }.addOnFailureListener { e -> toast("Could not read match QR: ${e.localizedMessage}") }
+    }
+
     private fun showDashboard() {
         root = newScreen("RCC CRICKET COUNCIL")
         addButton(root, "SCHEME MATCH") { showSchemeSetup() }
@@ -521,6 +682,7 @@ class MainActivity : Activity() {
         addButton(root, "PLAYERS / PLAYER PROFILES") { showPlayers() }
         addButton(root, "TEAMS & PLAYING XI") { showTeams() }
         addButton(root, "RCC PLAYER CHAT") { showChatContacts() }
+        addButton(root, "MATCH QR: CREATE / SCAN") { showMatchQrMenu() }
         addButton(root, label("TOURNAMENTS & RANKINGS", "टूर्नामेंट और रैंकिंग")) { toast("Tournament module is planned") }
         addButton(root, label("MY ACCOUNT", "मेरा अकाउंट")) { showMyAccount() }
         addButton(root, label("SETTINGS", "सेटिंग्स")) { showSettings() }
