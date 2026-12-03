@@ -50,6 +50,59 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Minimal public directory fields only; private email and phone stay in users/{uid}.
+    match /publicProfiles/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /users/{uid}/blocked/{otherUid} {
+      allow read, create, delete: if signedIn() && request.auth.uid == uid;
+      allow update: if false;
+    }
+
+    match /chats/{chatId} {
+      allow read, create, update: if signedIn()
+        && request.resource.data.participants is list
+        && request.auth.uid in request.resource.data.participants
+        && request.resource.data.participants.size() == 2
+        && ( !exists(/databases/$(database)/documents/chats/$(chatId))
+          || request.auth.uid in resource.data.participants );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        function chatParticipant() {
+          return signedIn()
+            && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+        }
+        allow read: if chatParticipant();
+        allow create: if chatParticipant()
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['senderUid', 'text', 'photoUrl', 'createdAt'])
+          && (
+            (request.resource.data.text is string && request.resource.data.text.size() > 0
+              && request.resource.data.text.size() <= 4000)
+            || (request.resource.data.photoUrl is string && request.resource.data.photoUrl.size() > 0)
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    match /reports/{reportId} {
+      allow create: if signedIn()
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.reportedUid is string
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0
+        && request.resource.data.reason.size() <= 1000;
+      allow read: if isAdmin();
+      allow update, delete: if false;
+    }
+
     match /players/{playerId} {
       allow read: if signedIn();
       allow create: if signedIn()
