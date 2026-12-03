@@ -82,8 +82,14 @@ service cloud.firestore {
             && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
         }
         allow read: if chatParticipant();
+        function otherParticipant() {
+          let participants = get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+          return participants[0] == request.auth.uid ? participants[1] : participants[0];
+        }
         allow create: if chatParticipant()
           && request.resource.data.senderUid == request.auth.uid
+          && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/blocked/$(otherParticipant()))
+          && !exists(/databases/$(database)/documents/users/$(otherParticipant())/blocked/$(request.auth.uid))
           && request.resource.data.keys().hasOnly(['senderUid', 'text', 'photoUrl', 'createdAt'])
           && (
             (request.resource.data.text is string && request.resource.data.text.size() > 0
