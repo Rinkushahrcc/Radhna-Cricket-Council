@@ -338,12 +338,42 @@ class MainActivity : Activity() {
             setPadding(0, dp(16), 0, dp(16))
         }
         accountScreen.addView(accountInfo)
+        val photoView = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(112), dp(112)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setMargins(0, dp(10), 0, dp(10))
+            }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(Color.LTGRAY)
+        }
+        profilePhotoView = photoView
+        accountScreen.addView(photoView)
+        addButton(accountScreen, "CHANGE PROFILE PHOTO") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            }
+            startActivityForResult(intent, profilePhotoRequestCode)
+        }
+        addButton(accountScreen, "REMOVE PROFILE PHOTO") {
+            FirebaseStorage.getInstance().reference.child("profilePhotos/${user.uid}.jpg").delete()
+                .addOnSuccessListener {
+                    cloudDb.collection("users").document(user.uid)
+                        .set(mapOf("photoUrl" to "", "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
+                        .addOnSuccessListener { photoView.setImageDrawable(null); toast("Profile photo removed") }
+                        .addOnFailureListener { e -> toast("Could not update profile: ${e.localizedMessage}") }
+                }
+                .addOnFailureListener { e -> toast("Could not remove photo: ${e.localizedMessage}") }
+        }
         val phoneSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         accountScreen.addView(phoneSection)
 
         cloudDb.collection("users").document(user.uid).get()
             .addOnSuccessListener { profile ->
                 val savedPhone = profile.getString("phoneNumber").orEmpty()
+                val savedPhoto = profile.getString("photoUrl").orEmpty()
+                if (savedPhoto.isNotBlank()) loadProfilePhoto(savedPhoto, photoView)
                 val displayPhone = savedPhone.ifBlank { user.phoneNumber ?: "Not linked" }
                 accountInfo.text = "Mobile: $displayPhone\\nEmail: ${user.email ?: "Not linked"}\\nEmail verified: ${if (user.isEmailVerified) "Yes" else "No"}\\nAccount ID: ${user.uid}"
                 // MiniMoth-backed phone numbers are stored in the RCC profile, not Firebase Auth's phoneNumber field.
