@@ -195,15 +195,16 @@ class MainActivity : Activity() {
 
     private fun saveUserProfileAndOpenDashboard() {
         val user = auth.currentUser ?: return showLogin()
+        val verifiedPhone = pendingPhoneNumber.ifBlank { user.phoneNumber ?: "" }
         val profile = hashMapOf<String, Any>(
             "uid" to user.uid,
             "email" to (user.email ?: ""),
             "emailVerified" to user.isEmailVerified,
-            "phoneNumber" to (user.phoneNumber ?: ""),
+            "phoneNumber" to verifiedPhone,
             "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
         )
         cloudDb.collection("users").document(user.uid).set(profile, SetOptions.merge())
-            .addOnSuccessListener { toast("RCC login successful"); showDashboard() }
+            .addOnSuccessListener { pendingPhoneNumber = ""; toast("RCC login successful"); showDashboard() }
             .addOnFailureListener { e -> toast("Profile save failed: ${e.localizedMessage}") }
     }
 
@@ -329,7 +330,7 @@ class MainActivity : Activity() {
                 val code = otpInput.text.toString().trim()
                 if (id == null) toast("First tap SEND PHONE LINK OTP")
                 else if (code.length != 6) toast("Enter the 6-digit OTP")
-                else completePhoneLogin(PhoneAuthProvider.getCredential(id, code))
+                else verifyMiniMothOtp(pendingPhoneNumber, code)
             }
         }
         addButton(root, label("BACK", "वापस")) { showDashboard() }
