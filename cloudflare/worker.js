@@ -135,11 +135,84 @@ async function verifyExistingFirebaseUser(idToken, env) {
   if (user.email && user.emailVerified !== true) throw new Error("EMAIL_NOT_VERIFIED");
   return user.localId;
 }
+async function verifyBearerUid(request, env) {
+  const auth = request.headers.get("authorization") || "";
+  if (!auth.startsWith("Bearer ")) throw new Error("UNAUTHORIZED");
+  return verifyExistingFirebaseUser(auth.slice(7), env);
+}
+async function mediaUpload(request, env) {
+  if (!env.RCC_MEDIA) return json({ error: "MEDIA_BUCKET_NOT_CONFIGURED" }, 503);
+  const uid = await verifyBearerUid(request, env);
+  const body = await request.json();
+  const kind = String(body.kind || "");
+  const mime = String(body.mimeType || "");
+  const encoded = String(body.data || "");
+  if (!mime.startsWith("image/") || !encoded || encoded.length > 7_000_000)
+    return json({ error: "INVALID_IMAGE" }, 400);
+  const raw = atob(encoded);
+  if (raw.length > 5 * 1024 * 1024) return json({ error: "IMAGE_TOO_LARGE" }, 413);
+  const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
+  let key;
+  if (kind === "profile") {
+    key = `profilePhotos/${uid}/${crypto.randomUUID()}`;
+  } else if (kind === "chat") {
+    const chatId = String(body.chatId || "");
+    if (!chatId) return json({ error: "CHAT_REQUIRED" }, 400);
+    const token = await googleAccessToken(env, ["https://www.googleapis.com/auth/datastore"]);
+    const chat = await firestoreRequest(env, "chats/" + encodeURIComponent(chatId), "GET", token);
+    const participants = chat?.fields?.participants?.arrayValue?.values?.map(v => v.stringValue) || [];
+    if (!participants.includes(uid) || participants.length !== 2) return json({ error: "CHAT_FORBIDDEN" }, 403);
+    const other = participants.find(x => x !== uid);
+    const blockedByMe = await firestoreRequest(env, `users/${uid}/blocked/${other}`, "GET", token);
+    const blockedMe = await firestoreRequest(env, `users/${other}/blocked/${uid}`, "GET", token);
+    if (blockedByMe || blockedMe) return json({ error: "CHAT_BLOCKED" }, 403);
+    key = `chatPhotos/${chatId}/${crypto.randomUUID()}`;
+  } else return json({ error: "INVALID_MEDIA_KIND" }, 400);
+  await env.RCC_MEDIA.put(key, bytes, { httpMetadata: { contentType: mime } });
+  return json({ ok: true, key });
+}
+async function mediaGet(request, env) {
+  if (!env.RCC_MEDIA) return json({ error: "MEDIA_BUCKET_NOT_CONFIGURED" }, 503);
+  const uid = await verifyBearerUid(request, env);
+  const key = new URL(request.url).searchParams.get("key") || "";
+  if (!key || key.includes("..") || key.startsWith("/")) return json({ error: "INVALID_MEDIA_KEY" }, 400);
+  if (key.startsWith("profilePhotos/")) {
+    // RCC players are signed in before accessing profile media.
+  } else if (key.startsWith("chatPhotos/")) {
+    const chatId = key.split("/")[1] || "";
+    const token = await googleAccessToken(env, ["https://www.googleapis.com/auth/datastore"]);
+    const chat = await firestoreRequest(env, "chats/" + encodeURIComponent(chatId), "GET", token);
+    const participants = chat?.fields?.participants?.arrayValue?.values?.map(v => v.stringValue) || [];
+    if (!participants.includes(uid)) return json({ error: "CHAT_FORBIDDEN" }, 403);
+  } else return json({ error: "INVALID_MEDIA_KEY" }, 400);
+  const object = await env.RCC_MEDIA.get(key);
+  if (!object) return json({ error: "MEDIA_NOT_FOUND" }, 404);
+  const headers = new Headers({
+    "content-type": object.httpMetadata?.contentType || "application/octet-stream",
+    "cache-control": "private, max-age=300",
+    "x-content-type-options": "nosniff"
+  });
+  return new Response(object.body, { headers });
+}
 async function handle(request, env) {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders(env) });
   }
   const url = new URL(request.url);
+  if (url.pathname === "/media/upload" && request.method === "POST") {
+    try { return await mediaUpload(request, env); }
+    catch (error) {
+      const code = String(error?.message || "");
+      return json({ error: code === "UNAUTHORIZED" ? code : "MEDIA_UPLOAD_FAILED" }, code === "UNAUTHORIZED" ? 401 : 500);
+    }
+  }
+  if (url.pathname === "/media/get" && request.method === "GET") {
+    try { return await mediaGet(request, env); }
+    catch (error) {
+      const code = String(error?.message || "");
+      return json({ error: code === "UNAUTHORIZED" ? code : "MEDIA_READ_FAILED" }, code === "UNAUTHORIZED" ? 401 : 500);
+    }
+  }
   if (request.method !== "POST" || !["/auth/send", "/auth/verify"].includes(url.pathname)) {
     return json({ error: "NOT_FOUND" }, 404);
   }
