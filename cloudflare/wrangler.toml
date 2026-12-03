@@ -5,3 +5,8 @@ compatibility_date = "2026-12-04"
 [vars]
 FIREBASE_PROJECT_ID = "rakhna-cricket-council"
 FIREBASE_WEB_API_KEY = "AIzaSyBI7ZMY1dHDs4AGj-cDk7LQjTCE9QPvlW8"
+
+
+[[r2_buckets]]
+binding = "RCC_MEDIA"
+bucket_name = "rcc-media"
