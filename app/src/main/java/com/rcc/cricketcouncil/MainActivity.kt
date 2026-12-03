@@ -371,6 +371,24 @@ class MainActivity : Activity() {
             hint = "Enter player full name"
             isSingleLine = true
         }
+        var selectedDob = ""
+        val dobButton = Button(this).apply {
+            text = "SELECT DATE OF BIRTH (OPTIONAL)"
+            isAllCaps = false
+            setOnClickListener {
+                val now = java.util.Calendar.getInstance()
+                android.app.DatePickerDialog(
+                    this@MainActivity,
+                    { _, year, month, day ->
+                        selectedDob = String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month + 1, day)
+                        text = "DOB: $selectedDob"
+                    },
+                    now.get(java.util.Calendar.YEAR),
+                    now.get(java.util.Calendar.MONTH),
+                    now.get(java.util.Calendar.DAY_OF_MONTH)
+                ).show()
+            }
+        }
         val countLabel = TextView(this).apply {
             text = "Loading players..."
             textSize = 16f
@@ -379,6 +397,7 @@ class MainActivity : Activity() {
         }
         val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(nameInput)
+        root.addView(dobButton)
         root.addView(countLabel)
         root.addView(listContainer)
 
@@ -405,10 +424,10 @@ class MainActivity : Activity() {
                             gravity = Gravity.CENTER_VERTICAL
                         }
                         row.addView(TextView(this).apply {
-                            text = playerName
-                            textSize = 17f
+                            text = playerName + (doc.getString("dob")?.let { "\\nDOB: $it" } ?: "")
+                            textSize = 15f
                             setTextColor(Color.BLACK)
-                        }, LinearLayout.LayoutParams(0, dp(50), 1f))
+                        }, LinearLayout.LayoutParams(0, dp(56), 1f))
                         row.addView(Button(this).apply {
                             text = "STATS"
                             isAllCaps = false
@@ -458,11 +477,14 @@ class MainActivity : Activity() {
                                 "ownerUid" to ownerUid,
                                 "playerName" to name,
                                 "playerNameLower" to name.lowercase(),
+                                "dob" to selectedDob,
                                 "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                             )
                             cloudDb.collection("players").add(player)
                                 .addOnSuccessListener {
                                     nameInput.setText("")
+                                    selectedDob = ""
+                                    dobButton.text = "SELECT DATE OF BIRTH (OPTIONAL)"
                                     toast("$name saved to cloud")
                                     refreshPlayers()
                                 }
