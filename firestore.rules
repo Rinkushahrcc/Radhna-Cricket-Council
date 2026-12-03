@@ -16,11 +16,15 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.uid == uid
         && !request.resource.data.keys().hasAny(['role', 'isAdmin', 'isSuperAdmin']);
       allow read: if signedIn() && request.auth.uid == uid;
       allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['displayName', 'photoUrl', 'updatedAt']);
+          .hasOnly(['uid', 'email', 'emailVerified', 'phoneNumber',
+                    'displayName', 'photoUrl', 'updatedAt'])
+        && !request.resource.data.keys().hasAny(['role', 'isAdmin', 'isSuperAdmin']);
       allow delete: if false;
     }
 
