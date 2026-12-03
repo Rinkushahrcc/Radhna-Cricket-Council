@@ -32,6 +32,9 @@ class MainActivity : Activity() {
     private var linkPhoneToCurrentAccount: Boolean = false
     private var profilePhotoView: ImageView? = null
     private val profilePhotoRequestCode = 7401
+    private val chatPhotoRequestCode = 7402
+    private var activeChatId: String = ""
+    private var activeChatOtherUid: String = ""
     private val playerPrefs by lazy { getSharedPreferences("rcc_players", MODE_PRIVATE) }
     private val settingsPrefs by lazy { getSharedPreferences("rcc_settings", MODE_PRIVATE) }
     private fun isHindi(): Boolean = settingsPrefs.getString("language", "en") == "hi"
@@ -67,10 +70,11 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == profilePhotoRequestCode && resultCode == RESULT_OK) {
+        if ((requestCode == profilePhotoRequestCode || requestCode == chatPhotoRequestCode) && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            uploadProfilePhoto(uri)
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            if (requestCode == profilePhotoRequestCode) uploadProfilePhoto(uri)
+            else uploadChatPhoto(uri)
         }
     }
 
@@ -326,6 +330,152 @@ class MainActivity : Activity() {
             } catch (e: Exception) { runOnUiThread { toast("OTP verification service error. Please try again.") }; android.util.Log.e("RCC_OTP", "verify failed", e) }
         }
     }
+    private fun showChatContacts() {
+        val user = auth.currentUser ?: return showLogin()
+        root = newScreen("RCC PLAYER CHAT")
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(TextView(this).apply {
+            text = "Chat with registered RCC players. Text and photos only."
+            textSize = 14f
+            setTextColor(Color.DKGRAY)
+        })
+        root.addView(list)
+        addButton(root, "BACK TO DASHBOARD") { showDashboard() }
+        setContentView(root)
+        cloudDb.collection("publicProfiles").get()
+            .addOnSuccessListener { snapshot ->
+                list.removeAllViews()
+                snapshot.documents.filter { it.id != user.uid }.forEach { profile ->
+                    val otherUid = profile.id
+                    val name = profile.getString("displayName") ?: "RCC Player"
+                    addButton(list, name) { openChat(otherUid, name) }
+                }
+                if (list.childCount == 0) list.addView(TextView(this).apply {
+                    text = "No other registered RCC players yet."
+                    setTextColor(Color.DKGRAY)
+                })
+            }
+            .addOnFailureListener { e -> toast("Could not load RCC players: ${e.localizedMessage}") }
+    }
+
+    private fun openChat(otherUid: String, otherName: String) {
+        val user = auth.currentUser ?: return showLogin()
+        val ids = listOf(user.uid, otherUid).sorted()
+        val chatId = ids.joinToString("_")
+        activeChatId = chatId
+        activeChatOtherUid = otherUid
+        val thread = cloudDb.collection("chats").document(chatId)
+        thread.set(mapOf("participants" to ids, "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
+        root = newScreen("CHAT: $otherName")
+        val messages = TextView(this).apply {
+            text = "Loading messages..."
+            textSize = 14f
+            setTextColor(Color.DKGRAY)
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        root.addView(ScrollView(this).apply { addView(messages) },
+            LinearLayout.LayoutParams(-1, 0, 1f))
+        val input = EditText(this).apply { hint = "Write a message"; minLines = 1; maxLines = 4 }
+        root.addView(input)
+        addButton(root, "SEND TEXT") {
+            val body = input.text.toString().trim()
+            if (body.isBlank()) toast("Write a message first")
+            else sendChatMessage(chatId, otherUid, body, "")
+            input.setText("")
+        }
+        addButton(root, "SEND PHOTO") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            }
+            startActivityForResult(intent, chatPhotoRequestCode)
+        }
+        addButton(root, "BLOCK PLAYER") {
+            AlertDialog.Builder(this).setMessage("Block $otherName? They will not be able to start a chat with you.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Block") { _, _ ->
+                    cloudDb.collection("users").document(user.uid).collection("blocked").document(otherUid)
+                        .set(mapOf("blockedUid" to otherUid, "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()))
+                        .addOnSuccessListener { toast("Player blocked"); showChatContacts() }
+                        .addOnFailureListener { e -> toast("Block failed: ${e.localizedMessage}") }
+                }.show()
+        }
+        addButton(root, "REPORT PLAYER") {
+            val reason = EditText(this).apply { hint = "Reason for report" }
+            AlertDialog.Builder(this).setTitle("Report $otherName").setView(reason)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Submit") { _, _ ->
+                    val text = reason.text.toString().trim()
+                    if (text.isBlank()) toast("Enter a reason")
+                    else cloudDb.collection("reports").add(mapOf(
+                        "reporterUid" to user.uid, "reportedUid" to otherUid,
+                        "reason" to text, "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                        "status" to "OPEN"
+                    )).addOnSuccessListener { toast("Report submitted") }
+                        .addOnFailureListener { e -> toast("Report failed: ${e.localizedMessage}") }
+                }.show()
+        }
+        addButton(root, "BACK TO PLAYERS") { showChatContacts() }
+        setContentView(root)
+        thread.collection("messages").orderBy("createdAt").limitToLast(100)
+            .addSnapshotListener(this) { snapshot, error ->
+                if (error != null) { messages.text = "Could not load messages"; return@addSnapshotListener }
+                val lines = snapshot?.documents.orEmpty().map { doc ->
+                    val sender = if (doc.getString("senderUid") == user.uid) "You" else otherName
+                    val text = doc.getString("text").orEmpty()
+                    val photo = doc.getString("photoUrl").orEmpty()
+                    "$sender: " + (if (photo.isNotBlank()) "[Photo] " else "") + text
+                }
+                messages.text = if (lines.isEmpty()) "No messages yet. Say hello!" else lines.joinToString("\n\n")
+            }
+    }
+
+    private fun sendChatMessage(chatId: String, otherUid: String, text: String, photoUrl: String) {
+        val user = auth.currentUser ?: return showLogin()
+        val blockedRef = cloudDb.collection("users").document(user.uid).collection("blocked").document(otherUid)
+        blockedRef.get().addOnSuccessListener { blocked ->
+            if (blocked.exists()) { toast("Unblock this player before sending messages"); return@addOnSuccessListener }
+            val message = hashMapOf<String, Any>(
+                "senderUid" to user.uid,
+                "text" to text,
+                "photoUrl" to photoUrl,
+                "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+            )
+            cloudDb.collection("chats").document(chatId).collection("messages").add(message)
+                .addOnSuccessListener {
+                    cloudDb.collection("chats").document(chatId).update(
+                        "updatedAt", com.google.firebase.firestore.FieldValue.serverTimestamp())
+                }
+                .addOnFailureListener { e -> toast("Message failed: ${e.localizedMessage}") }
+        }
+    }
+
+    private fun uploadChatPhoto(uri: Uri) {
+        val user = auth.currentUser ?: return showLogin()
+        val chatId = activeChatId
+        val otherUid = activeChatOtherUid
+        if (chatId.isBlank() || otherUid.isBlank()) return
+        val messageRef = cloudDb.collection("chats").document(chatId).collection("messages").document()
+        val storageRef = FirebaseStorage.getInstance().reference.child("chatPhotos/$chatId/${messageRef.id}.jpg")
+        toast("Uploading photo...")
+        storageRef.putFile(uri).continueWithTask { task ->
+            if (!task.isSuccessful) throw task.exception ?: IllegalStateException("Upload failed")
+            storageRef.downloadUrl
+        }.addOnSuccessListener { url ->
+            val ids = listOf(user.uid, otherUid).sorted()
+            cloudDb.collection("chats").document(chatId).set(
+                mapOf("participants" to ids, "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()),
+                SetOptions.merge()
+            ).addOnSuccessListener {
+                messageRef.set(mapOf("senderUid" to user.uid, "text" to "", "photoUrl" to url.toString(),
+                    "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()))
+                    .addOnSuccessListener { toast("Photo sent") }
+                    .addOnFailureListener { e -> toast("Photo message failed: ${e.localizedMessage}") }
+            }
+        }.addOnFailureListener { e -> toast("Photo upload failed: ${e.localizedMessage}") }
+    }
+
     private fun showDashboard() {
         root = newScreen("RCC CRICKET COUNCIL")
         addButton(root, "SCHEME MATCH") { showSchemeSetup() }
