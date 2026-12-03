@@ -213,17 +213,21 @@ class MainActivity : Activity() {
     private fun uploadProfilePhoto(uri: Uri) {
         val user = auth.currentUser ?: return showLogin()
         toast("Uploading profile photo...")
-        uploadMediaToWorker(uri, "profile") { key ->
-            cloudDb.collection("users").document(user.uid)
-                .set(mapOf("photoKey" to key,
-                    "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
-                .addOnSuccessListener {
-                    syncPublicProfile()
-                    toast("Profile photo updated")
-                    showMyAccount()
-                }
-                .addOnFailureListener { e -> toast("Could not save profile photo: ${e.localizedMessage}") }
-        }
+        cloudDb.collection("users").document(user.uid).get().addOnSuccessListener { profile ->
+            val oldKey = profile.getString("photoKey").orEmpty()
+            uploadMediaToWorker(uri, "profile") { key ->
+                cloudDb.collection("users").document(user.uid)
+                    .set(mapOf("photoKey" to key,
+                        "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()), SetOptions.merge())
+                    .addOnSuccessListener {
+                        if (oldKey.isNotBlank() && oldKey != key) deleteMedia(oldKey) {}
+                        syncPublicProfile()
+                        toast("Profile photo updated")
+                        showMyAccount()
+                    }
+                    .addOnFailureListener { e -> toast("Could not save profile photo: ${e.localizedMessage}") }
+            }
+        }.addOnFailureListener { e -> toast("Could not read current profile: ${e.localizedMessage}") }
     }
 
     private fun loadProfilePhoto(key: String, target: ImageView) {
