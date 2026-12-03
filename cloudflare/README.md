@@ -41,14 +41,14 @@ The app must not expose either secret. Never put the service-account JSON or Min
 
 ## RCC app data features added
 
-- The Android app writes a minimal `publicProfiles/{uid}` directory record (display name and photo URL only) so signed-in RCC players can find one another for chat. Private email and phone data remain in `users/{uid}`.
+- The Android app writes a minimal `publicProfiles/{uid}` directory record (display name and R2 photo key only) so signed-in RCC players can find one another for chat. Private email and phone data remain in `users/{uid}`.
 - Text and image chat messages are stored under `chats/{chatId}/messages`. Voice messages and audio/video calling are not part of this feature.
 - User blocks are stored under `users/{uid}/blocked/{otherUid}`; reports are written to `reports` and are readable by admins.
-- Profile images are stored at `profilePhotos/{uid}.jpg`; chat images are stored at `chatPhotos/{chatId}/{messageId}.jpg`.
+- Profile and chat images are stored privately in the Cloudflare R2 bucket using keys under `profilePhotos/{uid}/` and `chatPhotos/{chatId}/`.
 
 ## Firebase rules deployment
 
-Before enabling these app features, publish the repository's `firestore.rules` to the project's Firestore Rules page and `storage.rules` to Firebase Storage Rules. Storage photo uploads are limited to authenticated owners / chat participants and image files under 5 MB. Do not loosen rules to public write access.
+Publish the repository's `firestore.rules` to the project's Firestore Rules page. Photo upload/download/delete now runs through the authenticated Cloudflare Worker and its private R2 binding; Firebase Storage is not used, so do not enable Firebase Blaze just for photos.
 
 Existing accounts are added to the minimal public player directory when they next open the updated app while signed in. New accounts are added after registration.
 
@@ -60,3 +60,10 @@ Existing accounts are added to the minimal public player directory when they nex
 - This QR confirmation currently records captain-to-captain confirmation only. It does **not** promote a match to official statistics. Limited Over/Test scorecards remain unverified until a trusted server-side verification workflow is implemented and deployed.
 - Firebase Cloud Messaging is now wired to register device tokens and receive/display incoming notification messages. A trusted server sender and event triggers for chat messages / match events are still required before users will receive automatic chat notifications.
 - Android 13+ asks the user for notification permission. Users can deny it; the app must not bypass that choice.
+
+
+## Cloudflare R2 media setup (no Firebase Storage)
+
+The Worker now expects an R2 bucket binding named `RCC_MEDIA`, configured in `wrangler.toml` with bucket name `rcc-media`. In Cloudflare Dashboard, create an R2 bucket named exactly `rcc-media`, then deploy the Worker with the R2 binding. The Worker accepts authenticated Firebase ID tokens for media upload, read and delete. Images are limited to 5 MB and are not exposed through public bucket URLs.
+
+Cloudflare's published R2 Standard free allowance currently includes 10 GB-month storage, 1 million Class A operations, and 10 million Class B operations per month; usage above included amounts is billed. Review current account billing and pricing before enabling paid usage. This setup does not enable Firebase Blaze or UPI AutoPay.
