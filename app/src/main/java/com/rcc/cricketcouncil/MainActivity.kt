@@ -823,7 +823,8 @@ class MainActivity : Activity() {
             val creator = invite.getString("createdBy").orEmpty()
             val expiry = invite.getTimestamp("expiresAt")
             val status = invite.getString("status")
-            if (creator == user.uid) { toast("A different captain must scan this QR"); return@addOnSuccessListener }\n            if (invite.getString("invitedCaptainUid") != user.uid) { toast("This QR is assigned to another captain account"); return@addOnSuccessListener }
+            if (creator == user.uid) { toast("A different captain must scan this QR"); return@addOnSuccessListener }
+            if (invite.getString("invitedCaptainUid") != user.uid) { toast("This QR is assigned to another captain account"); return@addOnSuccessListener }
             if (expiry == null || expiry.toDate().time < System.currentTimeMillis()) {
                 toast("This match QR has expired"); return@addOnSuccessListener
             }
