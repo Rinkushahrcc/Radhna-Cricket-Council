@@ -171,6 +171,62 @@ async function mediaUpload(request, env) {
   await env.RCC_MEDIA.put(key, bytes, { httpMetadata: { contentType: mime } });
   return json({ ok: true, key });
 }
+async function verifyAndPromoteMatch(request, env) {
+  const uid = await verifyBearerUid(request, env);
+  const body = await request.json();
+  const matchId = String(body.matchId || "");
+  const inviteId = String(body.inviteId || "");
+  if (!matchId || !inviteId || matchId.includes("/") || inviteId.includes("/"))
+    return json({ error: "INVALID_MATCH_REFERENCE" }, 400);
+  const token = await googleAccessToken(env, ["https://www.googleapis.com/auth/datastore"]);
+  const invite = await firestoreRequest(env, "matchInvites/" + inviteId, "GET", token);
+  if (!invite) return json({ error: "MATCH_INVITE_NOT_FOUND" }, 404);
+  const fields = invite.fields || {};
+  if (fields.status?.stringValue !== "CONFIRMED" ||
+      fields.createdBy?.stringValue !== uid ||
+      !fields.confirmedBy?.stringValue ||
+      fields.confirmedBy.stringValue !== fields.invitedCaptainUid?.stringValue)
+    return json({ error: "MATCH_NOT_CONFIRMED_BY_ASSIGNED_CAPTAIN" }, 403);
+  const match = await firestoreRequest(env, "matches/" + matchId, "GET", token);
+  if (!match) return json({ error: "SCORECARD_NOT_FOUND" }, 404);
+  const mf = match.fields || {};
+  if (mf.ownerUid?.stringValue !== uid ||
+      mf.status?.stringValue !== "FINALIZED" ||
+      mf.matchInviteId?.stringValue !== inviteId ||
+      mf.matchType?.stringValue !== fields.matchType?.stringValue)
+    return json({ error: "SCORECARD_NOT_ELIGIBLE" }, 403);
+  if (mf.matchCategory?.stringValue === "OFFICIAL" &&
+      mf.countsTowardOfficialStats?.booleanValue === true)
+    return json({ ok: true, alreadyVerified: true });
+  const base = `${FIRESTORE}/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+  const patchUrl = `${base}/matches/${encodeURIComponent(matchId)}?updateMask.fieldPaths=matchCategory&updateMask.fieldPaths=countsTowardOfficialStats&updateMask.fieldPaths=verifiedBy&updateMask.fieldPaths=verifiedAt`;
+  const patch = await fetch(patchUrl, {
+    method: "PATCH",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ fields: {
+      matchCategory: { stringValue: "OFFICIAL" },
+      countsTowardOfficialStats: { booleanValue: true },
+      verifiedBy: { stringValue: uid },
+      verifiedAt: { timestampValue: new Date().toISOString() }
+    }})
+  });
+  if (!patch.ok) return json({ error: "SCORECARD_PROMOTION_FAILED" }, 500);
+  const auditId = crypto.randomUUID();
+  const auditResponse = await fetch(`${base}/matchAudit?documentId=${auditId}`, {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ fields: {
+      matchId: { stringValue: matchId },
+      action: { stringValue: "QR_VERIFY" },
+      actorUid: { stringValue: uid },
+      confirmedBy: { stringValue: fields.confirmedBy.stringValue },
+      reason: { stringValue: "Assigned opposing captain confirmed the one-time match QR" },
+      timestamp: { timestampValue: new Date().toISOString() }
+    }})
+  });
+  if (!auditResponse.ok) return json({ error: "VERIFICATION_AUDIT_FAILED" }, 500);
+  return json({ ok: true, official: true });
+}
 async function notifyChat(request, env) {
   const senderUid = await verifyBearerUid(request, env);
   const body = await request.json();
@@ -258,6 +314,13 @@ async function handle(request, env) {
     catch (error) {
       const code = String(error?.message || "");
       return json({ error: code === "UNAUTHORIZED" ? code : "MEDIA_UPLOAD_FAILED" }, code === "UNAUTHORIZED" ? 401 : 500);
+    }
+  }
+  if (url.pathname === "/match/verify" && request.method === "POST") {
+    try { return await verifyAndPromoteMatch(request, env); }
+    catch (error) {
+      const code = String(error?.message || "");
+      return json({ error: code === "UNAUTHORIZED" ? code : "MATCH_VERIFICATION_FAILED" }, code === "UNAUTHORIZED" ? 401 : 500);
     }
   }
   if (url.pathname === "/notify/chat" && request.method === "POST") {
