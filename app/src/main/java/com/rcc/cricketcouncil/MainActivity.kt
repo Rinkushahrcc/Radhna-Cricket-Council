@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
 
     private fun uploadMediaToWorker(uri: Uri, kind: String, chatId: String = "", onSuccess: (String) -> Unit) {
         val user = auth.currentUser ?: return showLogin()
+        if (otpApiBaseUrl.isBlank()) { toast("Photo service is not configured yet. Please try after setup."); return }
         otpExecutor.execute {
             try {
                 val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -134,7 +135,7 @@ class MainActivity : ComponentActivity() {
                 if (bytes.size > 5 * 1024 * 1024) throw IllegalStateException("Image must be under 5 MB")
                 val mime = contentResolver.getType(uri) ?: "image/jpeg"
                 if (!mime.startsWith("image/")) throw IllegalStateException("Please choose an image")
-                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(true)).token
+                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(false)).token
                     ?: throw IllegalStateException("Login session expired")
                 val payload = JSONObject()
                     .put("kind", kind)
@@ -166,7 +167,7 @@ class MainActivity : ComponentActivity() {
         val user = auth.currentUser ?: return showLogin()
         otpExecutor.execute {
             try {
-                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(true)).token
+                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(false)).token
                     ?: throw IllegalStateException("Login session expired")
                 val conn = (URL("$otpApiBaseUrl/media/delete").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"; connectTimeout = 15000; readTimeout = 20000; doOutput = true
@@ -191,7 +192,7 @@ class MainActivity : ComponentActivity() {
         val user = auth.currentUser ?: return
         otpExecutor.execute {
             try {
-                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(true)).token
+                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(false)).token
                     ?: throw IllegalStateException("Login session expired")
                 val encodedKey = java.net.URLEncoder.encode(key, "UTF-8")
                 val conn = (URL("$otpApiBaseUrl/media/get?key=$encodedKey").openConnection() as HttpURLConnection).apply {
