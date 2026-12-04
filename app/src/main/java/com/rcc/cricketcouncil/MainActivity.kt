@@ -1192,7 +1192,13 @@ class MainActivity : Activity() {
                         it.getString("batsman").equals(playerName, true)
                 }
                 val schemeRuns = scheme.sumOf { it.getLong("runs")?.toInt() ?: 0 }
+                val schemeWickets = scheme.sumOf { it.getLong("wickets")?.toInt() ?: 0 }
                 val schemeWins = scheme.count { (it.getString("result") ?: "").contains("WIN", true) }
+                val schemeLosses = scheme.count {
+                    val result = it.getString("result") ?: ""
+                    result.contains("LOSE", true) || result.contains("LOSS", true)
+                }
+                val schemeHighest = scheme.maxOfOrNull { it.getLong("runs")?.toInt() ?: 0 } ?: 0
                 val official = all.filter {
                     it.getString("status") == "FINALIZED" &&
                         it.getString("matchCategory") == "OFFICIAL" &&
@@ -1224,7 +1230,7 @@ class MainActivity : Activity() {
                 }
                 val limited = official.count { it.getString("matchType") == "LIMITED_OVER_MATCH" }
                 val tests = official.count { it.getString("matchType") == "TEST_MATCH" }
-                details.text = "SCHEME PRACTICE STATS\\nMatches: ${scheme.size} | Runs: $schemeRuns | Wins: $schemeWins\\n\\nLIMITED OVER CAREER\\nVerified matches: $limited\\nBatting: ${batting("LIMITED_OVER_MATCH")}\\nBowling: ${bowling("LIMITED_OVER_MATCH")}\\n\\nTEST MATCH CAREER\\nVerified matches: $tests\\nBatting: ${batting("TEST_MATCH")}\\nBowling: ${bowling("TEST_MATCH")}\\n\\nOnly QR-verified official matches count toward Limited Over/Test career stats."
+                details.text = "SCHEME PRACTICE CAREER\\nMatches: ${scheme.size} | Wins: $schemeWins | Losses: $schemeLosses\\nRuns: $schemeRuns | Wickets: $schemeWickets | Highest: $schemeHighest\\n\\nLIMITED OVER CAREER\\nVerified matches: $limited\\nBatting: ${batting("LIMITED_OVER_MATCH")}\\nBowling: ${bowling("LIMITED_OVER_MATCH")}\\n\\nTEST MATCH CAREER\\nVerified matches: $tests\\nBatting: ${batting("TEST_MATCH")}\\nBowling: ${bowling("TEST_MATCH")}\\n\\nScheme Practice, Limited Over and Test careers are kept separate. Only QR-verified official matches count toward Limited Over/Test career stats."
             }
             .addOnFailureListener { e -> details.text = "Could not load stats: ${e.localizedMessage}" }
     }
