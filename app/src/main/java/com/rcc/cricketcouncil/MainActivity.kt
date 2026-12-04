@@ -1,6 +1,6 @@
 package com.rcc.cricketcouncil
 
-import android.app.Activity
+import androidx.activity.ComponentActivity
 import android.app.AlertDialog
 import android.os.Bundle
 import android.content.Intent
@@ -29,7 +29,8 @@ import com.journeyapps.barcodescanner.BarcodeEncoder
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
+    private lateinit var qrScanLauncher: androidx.activity.result.ActivityResultLauncher<com.journeyapps.barcodescanner.ScanOptions>
     private lateinit var root: LinearLayout
     private lateinit var auth: FirebaseAuth
     private val cloudDb by lazy { FirebaseFirestore.getInstance() }
@@ -72,6 +73,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        qrScanLauncher = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
+            val contents = result.contents
+            if (contents.isNullOrBlank()) toast("QR scan cancelled") else confirmMatchInvite(contents)
+        }
         auth = FirebaseAuth.getInstance()
         loadPlayers()
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -86,12 +91,6 @@ class MainActivity : Activity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        val qrResult = com.journeyapps.barcodescanner.IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
-        if (qrResult != null) {
-            if (qrResult.contents.isNullOrBlank()) toast("QR scan cancelled")
-            else confirmMatchInvite(qrResult.contents)
-            return
-        }
         super.onActivityResult(requestCode, resultCode, data)
         if ((requestCode == profilePhotoRequestCode || requestCode == chatPhotoRequestCode) && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
@@ -671,12 +670,13 @@ class MainActivity : Activity() {
         root = newScreen("OFFICIAL MATCH QR VERIFICATION")
         addButton(root, "CREATE MATCH QR") { createMatchInvite() }
         addButton(root, "SCAN OPPONENT QR") {
-            com.journeyapps.barcodescanner.IntentIntegrator(this).apply {
-                setDesiredBarcodeFormats(com.journeyapps.barcodescanner.IntentIntegrator.QR_CODE_TYPES)
+            val options = com.journeyapps.barcodescanner.ScanOptions().apply {
+                setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
                 setPrompt("Scan the QR shown by the other captain")
                 setBeepEnabled(false)
                 setOrientationLocked(false)
-            }.initiateScan()
+            }
+            qrScanLauncher.launch(options)
         }
         addButton(root, "BACK TO DASHBOARD") { showDashboard() }
         setContentView(root)
