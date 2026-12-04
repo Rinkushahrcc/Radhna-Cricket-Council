@@ -678,6 +678,10 @@ class MainActivity : Activity() {
                         listOf("LIMITED_OVER_MATCH", "TEST_MATCH"))
                 }
                 val oversInput = EditText(this).apply { hint = "Overs per innings (Limited Over)"; inputType = 2; setText("20") }
+                val invitedCaptainInput = EditText(this).apply {
+                    hint = "Opposing captain RCC Account ID (from My Account)"
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT
+                }
                 val layout = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(TextView(this@MainActivity).apply { text = "Team 1"; setTextColor(Color.DKGRAY) })
@@ -698,6 +702,11 @@ class MainActivity : Activity() {
                         val overs = if (isTest) 0 else oversInput.text.toString().toIntOrNull()
                         if (!isTest && (overs == null || overs !in 1..50)) {
                             toast("Overs must be between 1 and 50")
+                            return@setPositiveButton
+                        }
+                        val invitedCaptainUid = invitedCaptainInput.text.toString().trim()
+                        if (invitedCaptainUid.isBlank() || invitedCaptainUid == user.uid) {
+                            toast("Enter the other captain's RCC Account ID")
                             return@setPositiveButton
                         }
                         val inviteId = java.util.UUID.randomUUID().toString()
@@ -779,7 +788,7 @@ class MainActivity : Activity() {
             val creator = invite.getString("createdBy").orEmpty()
             val expiry = invite.getTimestamp("expiresAt")
             val status = invite.getString("status")
-            if (creator == user.uid) { toast("A different captain must scan this QR"); return@addOnSuccessListener }
+            if (creator == user.uid) { toast("A different captain must scan this QR"); return@addOnSuccessListener }\n            if (invite.getString("invitedCaptainUid") != user.uid) { toast("This QR is assigned to another captain account"); return@addOnSuccessListener }
             if (expiry == null || expiry.toDate().time < System.currentTimeMillis()) {
                 toast("This match QR has expired"); return@addOnSuccessListener
             }
