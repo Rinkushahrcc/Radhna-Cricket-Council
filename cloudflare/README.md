@@ -57,14 +57,14 @@ Existing accounts are added to the minimal public player directory when they nex
 
 - Captains can create a short-lived, one-use QR invite containing a reference to a Firestore `matchInvites` document. The invite stores the selected teams, their saved Playing XI lists, and match type.
 - The opposing captain scans the QR, reviews both team lists, and confirms. The creating captain's QR screen then enables Start Match. Firestore Rules require the confirmer to be a different signed-in account, require the invite to still be pending and unexpired, and prevent edits to the teams, Playing XI, and overs after creation.
-- This QR confirmation currently records captain-to-captain confirmation only. It does **not** promote a match to official statistics. Limited Over/Test scorecards remain unverified until a trusted server-side verification workflow is implemented and deployed.
+- The invite is assigned to the opposing captain using their RCC Account ID shown under My Account; only that account can confirm it. Once the creator finalizes the scorecard, the app calls the Worker `/match/verify` endpoint. The Worker checks the confirmed one-time invite, both captain identities, scorecard owner, match type, and finalized state before promoting the scorecard to `OFFICIAL` and writing a `QR_VERIFY` audit entry. Matches without a confirmed invite remain unverified.
 - Firebase Cloud Messaging now registers device tokens, receives/displays notifications, and the Worker can send a chat push after a text or photo message is saved. The Firebase service account must have permission to send FCM messages, and the Firebase Cloud Messaging API must be enabled.
 - Android 13+ asks the user for notification permission. Users can deny it; the app must not bypass that choice.
 
 
 ## Cloudflare R2 media setup (no Firebase Storage)
 
-The Worker now expects an R2 bucket binding named `RCC_MEDIA`, configured in `wrangler.toml` with bucket name `rcc-media`. In Cloudflare Dashboard, create an R2 bucket named exactly `rcc-media`, then deploy the Worker with the R2 binding. The Worker accepts authenticated Firebase ID tokens for media upload, read and delete. Images are limited to 5 MB and are not exposed through public bucket URLs.
+The Worker now expects an R2 bucket binding named `RCC_MEDIA`, configured in `wrangler.toml` with bucket name `rcc-media`. In Cloudflare Dashboard, create an R2 bucket named exactly `rcc-media`, then deploy the Worker with the R2 binding. The Worker accepts authenticated Firebase ID tokens for media upload, read, delete, chat push notification, and QR scorecard verification. Images are limited to 5 MB and are not exposed through public bucket URLs.
 
 Cloudflare's published R2 Standard free allowance currently includes 10 GB-month storage, 1 million Class A operations, and 10 million Class B operations per month; usage above included amounts is billed. Review current account billing and pricing before enabling paid usage. This setup does not enable Firebase Blaze or UPI AutoPay.
 
