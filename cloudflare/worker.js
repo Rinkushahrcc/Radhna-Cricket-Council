@@ -191,6 +191,8 @@ async function verifyAndPromoteMatch(request, env) {
   if (!match) return json({ error: "SCORECARD_NOT_FOUND" }, 404);
   const mf = match.fields || {};
   if (mf.ownerUid?.stringValue !== uid ||
+      mf.createdBy?.stringValue !== uid ||
+      mf.finalizedBy?.stringValue !== uid ||
       mf.status?.stringValue !== "FINALIZED" ||
       mf.matchInviteId?.stringValue !== inviteId ||
       mf.matchType?.stringValue !== fields.matchType?.stringValue)
