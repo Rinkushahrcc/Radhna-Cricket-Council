@@ -44,7 +44,7 @@ The app must not expose either secret. Never put the service-account JSON or Min
 - The Android app writes a minimal `publicProfiles/{uid}` directory record (display name and R2 photo key only) so signed-in RCC players can find one another for chat. Private email and phone data remain in `users/{uid}`.
 - Text and image chat messages are stored under `chats/{chatId}/messages`. Voice messages and audio/video calling are not part of this feature.
 - User blocks are stored under `users/{uid}/blocked/{otherUid}`; reports are written to `reports` and are readable by admins.
-- Profile and chat images are stored privately in the Cloudflare R2 bucket using keys under `profilePhotos/{uid}/` and `chatPhotos/{chatId}/`.
+- Profile and chat images are stored privately in the Cloudflare R2 bucket using keys under `profilePhotos/{uid}/` and `chatPhotos/{chatId}/{senderUid}/`. Chat-photo deletion is restricted to the uploader; chat-photo reads require chat membership.
 
 ## Firebase rules deployment
 
@@ -79,3 +79,10 @@ Cloudflare's published R2 Standard free allowance currently includes 10 GB-month
 6. Publish `firestore.rules` in Firebase Console. No Firebase Storage bucket or Firebase Blaze upgrade is required by this R2 implementation.
 
 Do not paste API keys or service-account JSON into chat, source files, or screenshots. Do not enable billing or AutoPay without reviewing the account's pricing and explicitly choosing to do so.
+
+### Latest security hardening
+
+- Chat threads must contain two distinct signed-in participant UIDs; participants cannot be changed after creation, and thread updates are limited to the timestamp field.
+- Chat messages are immutable after creation and accept only text/image fields. Firestore Rules reject audio/video message payload fields.
+- Player reports cannot be self-reports and accept only reporter, reported player, reason, and creation timestamp fields.
+- QR verification checks that the assigned captain confirmed before the invite expiry. Promotion to Official and its audit record are committed together, so one cannot succeed without the other.
