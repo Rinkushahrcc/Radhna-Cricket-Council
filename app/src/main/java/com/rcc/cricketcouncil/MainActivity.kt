@@ -39,6 +39,8 @@ class MainActivity : ComponentActivity() {
     private val otpApiBaseUrl: String get() = BuildConfig.RCC_OTP_API_URL.trimEnd('/')
     private var pendingPhoneNumber: String = ""
     private var linkPhoneToCurrentAccount: Boolean = false
+    private var otpRequestInProgress: Boolean = false
+    private var lastOtpRequestAt: Long = 0L
     private var profilePhotoView: ImageView? = null
     private val profilePhotoRequestCode = 7401
     private val chatPhotoRequestCode = 7402
@@ -280,7 +282,7 @@ class MainActivity : ComponentActivity() {
         root.addView(phoneInput)
         addButton(root, "SEND OTP") {
             val phone = phoneInput.text.toString().trim().replace(" ", "")
-            if (!phone.startsWith("+") || phone.length !in 9..16) toast("Enter number with country code, e.g. +919876543210")
+            if (!phone.matches(Regex("\\+91[6-9][0-9]{9}"))) toast("Enter a valid 10-digit Indian mobile number with +91")
             else { pendingPhoneNumber = phone; requestPhoneOtp(phone) }
         }
         root.addView(otpInput)
@@ -391,7 +393,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestPhoneOtp(phone: String) {
-        if (otpApiBaseUrl.isBlank()) { toast("OTP backend is not configured yet."); return }
+        if (otpApiBaseUrl.isBlank()) { toast("Mobile OTP service is not connected yet. Server setup is required."); return }
+        synchronized(this) {
+            val now = System.currentTimeMillis()
+            if (otpRequestInProgress) { toast("OTP request is already in progress."); return }
+            if (now - lastOtpRequestAt < 30_000L) { toast("Please wait 30 seconds before requesting another OTP."); return }
+            otpRequestInProgress = true
+            lastOtpRequestAt = now
+        }
         otpExecutor.execute {
             try {
                 val conn = (URL("$otpApiBaseUrl/auth/send").openConnection() as HttpURLConnection).apply {
@@ -403,10 +412,11 @@ class MainActivity : ComponentActivity() {
                 val stream = if (status in 200..299) conn.inputStream else conn.errorStream
                 val body = stream.bufferedReader().use { it.readText() }; conn.disconnect()
                 runOnUiThread {
-                    if (status in 200..299) { verificationId = "MINIMOTH"; toast("OTP sent. Check your SMS.") }
-                    else toast("OTP send failed: ${runCatching { JSONObject(body).optString("error") }.getOrDefault("Please try again")}")
+                    otpRequestInProgress = false
+                    if (status in 200..299) { verificationId = "MINIMOTH"; toast("OTP sent by SMS. Check your messages.") }
+                    else { verificationId = null; toast("OTP send failed: ${runCatching { JSONObject(body).optString("error") }.getOrDefault("Please try again")}") }
                 }
-            } catch (e: Exception) { runOnUiThread { toast("OTP service unavailable. Please try again.") }; android.util.Log.e("RCC_OTP", "send failed", e) }
+            } catch (e: Exception) { runOnUiThread { otpRequestInProgress = false; verificationId = null; toast("OTP service unavailable. Check internet and try again after 30 seconds.") }; android.util.Log.e("RCC_OTP", "send failed", e) }
         }
     }
 
@@ -417,7 +427,7 @@ class MainActivity : ComponentActivity() {
                 val payload = JSONObject().put("phone", phone).put("code", code)
                 val current = auth.currentUser
                 if (linkPhoneToCurrentAccount && current != null) {
-                    val token = com.google.android.gms.tasks.Tasks.await(current.getIdToken(true)).token
+                    val token = com.google.android.gms.tasks.Tasks.await(current.getIdToken(false)).token
                     if (token.isNullOrBlank()) throw IllegalStateException("Existing account session unavailable")
                     payload.put("firebaseIdToken", token)
                 }
@@ -935,7 +945,7 @@ class MainActivity : ComponentActivity() {
                     phoneSection.addView(phoneInput)
                     addButton(phoneSection, "SEND PHONE LINK OTP") {
                         val phone = phoneInput.text.toString().trim().replace(" ", "")
-                        if (!phone.startsWith("+") || phone.length !in 9..16) toast("Enter number with country code")
+                        if (!phone.matches(Regex("\\+91[6-9][0-9]{9}"))) toast("Enter a valid 10-digit Indian mobile number with +91")
                         else {
                             pendingPhoneNumber = phone
                             linkPhoneToCurrentAccount = true
