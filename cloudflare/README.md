@@ -86,3 +86,14 @@ Do not paste API keys or service-account JSON into chat, source files, or screen
 - Chat messages are immutable after creation and accept only text/image fields. Firestore Rules reject audio/video message payload fields.
 - Player reports cannot be self-reports and accept only reporter, reported player, reason, and creation timestamp fields.
 - QR verification checks that the assigned captain confirmed before the invite expiry. Promotion to Official and its audit record are committed together, so one cannot succeed without the other.
+
+## First Super Admin setup
+
+Before using finalized-scorecard protection in production, create the first admin document from the Firebase Console using an authorized project owner account:
+
+1. Open Firestore Database → Data.
+2. Create collection `admins` if it does not exist.
+3. Create a document whose document ID is the Super Admin's Firebase Authentication UID (shown in RCC → My Account → Account ID).
+4. Add the string field `role` with value `super_admin`.
+
+The Android app does not let a normal user assign themselves an admin role. Firestore Rules deny client writes to `admins`; use Firebase Console / trusted Admin SDK only. To add another admin, create `admins/{that-user-uid}` with `role: admin` after verifying their identity. Never share Firebase service-account credentials.
