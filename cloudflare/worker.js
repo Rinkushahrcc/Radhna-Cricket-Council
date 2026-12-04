@@ -236,9 +236,15 @@ async function notifyChat(request, env) {
   const preview = String(body.preview || "Sent a photo").slice(0, 120);
   if (!chatId) return json({ error: "CHAT_REQUIRED" }, 400);
   const adminToken = await googleAccessToken(env, ["https://www.googleapis.com/auth/datastore"]);
+  const messageId = String(body.messageId || "");
+  if (!messageId || messageId.includes("/")) return json({ error: "MESSAGE_REQUIRED" }, 400);
   const chat = await firestoreRequest(env, "chats/" + encodeURIComponent(chatId), "GET", adminToken);
   const participants = chat?.fields?.participants?.arrayValue?.values?.map(v => v.stringValue) || [];
   if (participants.length !== 2 || !participants.includes(senderUid)) return json({ error: "CHAT_FORBIDDEN" }, 403);
+  const message = await firestoreRequest(env, "chats/" + encodeURIComponent(chatId) + "/messages/" + encodeURIComponent(messageId), "GET", adminToken);
+  if (!message || message.fields?.senderUid?.stringValue !== senderUid ||
+      !(message.fields?.text?.stringValue || message.fields?.photoKey?.stringValue))
+    return json({ error: "MESSAGE_NOT_FOUND_OR_NOT_OWNED" }, 403);
   const recipientUid = participants.find(x => x !== senderUid);
   const blockedBySender = await firestoreRequest(env, `users/${senderUid}/blocked/${recipientUid}`, "GET", adminToken);
   const blockedSender = await firestoreRequest(env, `users/${recipientUid}/blocked/${senderUid}`, "GET", adminToken);
