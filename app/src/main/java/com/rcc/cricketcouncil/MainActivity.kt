@@ -712,6 +712,7 @@ class MainActivity : Activity() {
                         val inviteId = java.util.UUID.randomUUID().toString()
                         val doc = hashMapOf<String, Any>(
                             "createdBy" to user.uid,
+                            "invitedCaptainUid" to invitedCaptainUid,
                             "teamA" to names[a],
                             "teamAXI" to (teams[a].get("playingXI") as? List<*>)?.filterIsInstance<String>().orEmpty(),
                             "teamB" to names[b],
