@@ -113,7 +113,8 @@ service cloud.firestore {
 
     match /reports/{reportId} {
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['reporterUid', 'reportedUid', 'reason', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['reporterUid', 'reportedUid', 'reason', 'createdAt', 'status'])
+        && request.resource.data.status == 'OPEN'
         && request.resource.data.reporterUid == request.auth.uid
         && request.resource.data.reportedUid is string
         && request.resource.data.reportedUid != request.auth.uid
