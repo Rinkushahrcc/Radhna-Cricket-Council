@@ -570,6 +570,34 @@ class MainActivity : Activity() {
             }
     }
 
+    private fun verifyOfficialMatch(matchId: String, inviteId: String, callback: (Boolean, String) -> Unit) {
+        val user = auth.currentUser ?: return callback(false, "Login expired")
+        otpExecutor.execute {
+            try {
+                val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(true)).token
+                    ?: throw IllegalStateException("Login session expired")
+                val conn = (URL("$otpApiBaseUrl/match/verify").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 15000; readTimeout = 25000; doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                conn.outputStream.use {
+                    it.write(JSONObject().put("matchId", matchId).put("inviteId", inviteId)
+                        .toString().toByteArray(Charsets.UTF_8))
+                }
+                val status = conn.responseCode
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                val body = stream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val message = runCatching { JSONObject(body).optString("error", "Verification failed") }
+                    .getOrDefault("Verification failed")
+                runOnUiThread { callback(status in 200..299, message) }
+            } catch (e: Exception) {
+                runOnUiThread { callback(false, e.localizedMessage ?: "Verification service unavailable") }
+            }
+        }
+    }
+
     private fun sendChatNotification(chatId: String, preview: String) {
         val user = auth.currentUser ?: return
         otpExecutor.execute {
@@ -1769,7 +1797,7 @@ class MainActivity : Activity() {
             }
     }
 
-    private fun showTeamMatchScoring(teamA: String, teamB: String, isTest: Boolean, maxOvers: Int, setupSummary: String = "", openingStriker: String = "", openingNonStriker: String = "", openingBowler: String = "") {
+    private fun showTeamMatchScoring(teamA: String, teamB: String, isTest: Boolean, maxOvers: Int, setupSummary: String = "", openingStriker: String = "", openingNonStriker: String = "", openingBowler: String = "", matchInviteId: String = "") {
         val inningsCount = if (isTest) 4 else 2
         val scores = mutableListOf<Int>()
         val wicketsByInnings = mutableListOf<Int>()
@@ -1900,6 +1928,7 @@ class MainActivity : Activity() {
                     "maxOvers" to maxOvers,
                     "isTest" to isTest,
                     "setupSummary" to setupSummary,
+                    "matchInviteId" to matchInviteId,
                     "inningsScores" to scores.toList(),
                     "inningsWickets" to wicketsByInnings.toList(),
                     "totalTeamARuns" to totalA,
@@ -1926,7 +1955,17 @@ class MainActivity : Activity() {
                 batch.set(matchRef, scorecard)
                 batch.set(auditRef, audit)
                 batch.commit()
-                    .addOnSuccessListener { saveStatus.text = "Scorecard saved. Official Stats pending QR verification." }
+                    .addOnSuccessListener {
+                        if (matchInviteId.isBlank()) {
+                            saveStatus.text = "Scorecard saved as unverified. Official Stats pending QR verification."
+                        } else {
+                            saveStatus.text = "Scorecard saved. Verifying captain confirmation..."
+                            verifyOfficialMatch(matchRef.id, matchInviteId) { success, message ->
+                                saveStatus.text = if (success) "Scorecard verified. This match now counts in official stats."
+                                    else "Scorecard saved but remains unverified: $message"
+                            }
+                        }
+                    }
                     .addOnFailureListener { e -> saveStatus.text = "Save failed: ${e.localizedMessage}" }
             }
             addButton(root, "BACK TO DASHBOARD") { showDashboard() }
