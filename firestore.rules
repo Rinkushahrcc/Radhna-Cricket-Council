@@ -143,6 +143,8 @@ service cloud.firestore {
       allow read: if signedIn();
       allow create: if signedIn()
         && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.invitedCaptainUid is string
+        && request.resource.data.invitedCaptainUid != request.auth.uid
         && request.resource.data.status == 'PENDING'
         && request.resource.data.matchType in ['LIMITED_OVER_MATCH', 'TEST_MATCH']
         && request.resource.data.teamA is string
@@ -152,24 +154,29 @@ service cloud.firestore {
         && request.resource.data.teamBXI is list
         && request.resource.data.teamAXI.size() > 0
         && request.resource.data.teamBXI.size() > 0
+        && request.resource.data.overs is int
+        && request.resource.data.overs >= 0
+        && request.resource.data.overs <= 50
         && request.resource.data.expiresAt > request.time
         && request.resource.data.expiresAt <= request.time + duration.value(11, 'm')
         && request.resource.data.keys().hasOnly([
-          'createdBy', 'teamA', 'teamAXI', 'teamB', 'teamBXI',
+          'createdBy', 'invitedCaptainUid', 'teamA', 'teamAXI', 'teamB', 'teamBXI',
           'matchType', 'overs', 'status', 'createdAt', 'expiresAt'
         ]);
       allow update: if signedIn()
         && resource.data.status == 'PENDING'
-        && resource.data.createdBy != request.auth.uid
+        && resource.data.invitedCaptainUid == request.auth.uid
         && resource.data.expiresAt > request.time
         && request.resource.data.status == 'CONFIRMED'
         && request.resource.data.confirmedBy == request.auth.uid
         && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.invitedCaptainUid == resource.data.invitedCaptainUid
         && request.resource.data.teamA == resource.data.teamA
         && request.resource.data.teamB == resource.data.teamB
         && request.resource.data.teamAXI == resource.data.teamAXI
         && request.resource.data.teamBXI == resource.data.teamBXI
         && request.resource.data.matchType == resource.data.matchType
+        && request.resource.data.overs == resource.data.overs
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['status', 'confirmedBy', 'confirmedAt']);
       allow delete: if false;
