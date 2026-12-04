@@ -831,6 +831,7 @@ class MainActivity : Activity() {
             if (status != "PENDING") { toast("This match QR has already been used"); return@addOnSuccessListener }
             val summary = "Match: ${invite.getString("teamA")} vs ${invite.getString("teamB")}\n" +
                 "Type: ${invite.getString("matchType")}\n" +
+                "Overs: ${invite.getLong("overs") ?: 0}\n" +
                 "Team 1 XI: ${(invite.get("teamAXI") as? List<*>)?.joinToString(", ")}\n" +
                 "Team 2 XI: ${(invite.get("teamBXI") as? List<*>)?.joinToString(", ")}"
             AlertDialog.Builder(this).setTitle("Review match setup").setMessage(summary)
