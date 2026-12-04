@@ -708,6 +708,7 @@ class MainActivity : Activity() {
                             "teamB" to names[b],
                             "teamBXI" to (teams[b].get("playingXI") as? List<*>)?.filterIsInstance<String>().orEmpty(),
                             "matchType" to type.selectedItem.toString(),
+                            "overs" to (overs ?: 0),
                             "status" to "PENDING",
                             "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                             "expiresAt" to com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + 10 * 60 * 1000))
