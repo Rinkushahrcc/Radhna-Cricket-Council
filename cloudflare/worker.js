@@ -166,7 +166,7 @@ async function mediaUpload(request, env) {
     const blockedByMe = await firestoreRequest(env, `users/${uid}/blocked/${other}`, "GET", token);
     const blockedMe = await firestoreRequest(env, `users/${other}/blocked/${uid}`, "GET", token);
     if (blockedByMe || blockedMe) return json({ error: "CHAT_BLOCKED" }, 403);
-    key = `chatPhotos/${chatId}/${crypto.randomUUID()}`;
+    key = `chatPhotos/${chatId}/${uid}/${crypto.randomUUID()}`;
   } else return json({ error: "INVALID_MEDIA_KIND" }, 400);
   await env.RCC_MEDIA.put(key, bytes, { httpMetadata: { contentType: mime } });
   return json({ ok: true, key });
@@ -182,11 +182,13 @@ async function verifyAndPromoteMatch(request, env) {
   const invite = await firestoreRequest(env, "matchInvites/" + inviteId, "GET", token);
   if (!invite) return json({ error: "MATCH_INVITE_NOT_FOUND" }, 404);
   const fields = invite.fields || {};
+  const expiresAt = Date.parse(fields.expiresAt?.timestampValue || "");
   if (fields.status?.stringValue !== "CONFIRMED" ||
       fields.createdBy?.stringValue !== uid ||
       !fields.confirmedBy?.stringValue ||
-      fields.confirmedBy.stringValue !== fields.invitedCaptainUid?.stringValue)
-    return json({ error: "MATCH_NOT_CONFIRMED_BY_ASSIGNED_CAPTAIN" }, 403);
+      fields.confirmedBy.stringValue !== fields.invitedCaptainUid?.stringValue ||
+      !Number.isFinite(expiresAt) || expiresAt <= Date.now())
+    return json({ error: "MATCH_NOT_CONFIRMED_BY_ASSIGNED_CAPTAIN_OR_EXPIRED" }, 403);
   const match = await firestoreRequest(env, "matches/" + matchId, "GET", token);
   if (!match) return json({ error: "SCORECARD_NOT_FOUND" }, 404);
   const mf = match.fields || {};
@@ -201,32 +203,45 @@ async function verifyAndPromoteMatch(request, env) {
       mf.countsTowardOfficialStats?.booleanValue === true)
     return json({ ok: true, alreadyVerified: true });
   const base = `${FIRESTORE}/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
-  const patchUrl = `${base}/matches/${encodeURIComponent(matchId)}?updateMask.fieldPaths=matchCategory&updateMask.fieldPaths=countsTowardOfficialStats&updateMask.fieldPaths=verifiedBy&updateMask.fieldPaths=verifiedAt`;
-  const patch = await fetch(patchUrl, {
-    method: "PATCH",
-    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-    body: JSON.stringify({ fields: {
-      matchCategory: { stringValue: "OFFICIAL" },
-      countsTowardOfficialStats: { booleanValue: true },
-      verifiedBy: { stringValue: uid },
-      verifiedAt: { timestampValue: new Date().toISOString() }
-    }})
-  });
-  if (!patch.ok) return json({ error: "SCORECARD_PROMOTION_FAILED" }, 500);
   const auditId = crypto.randomUUID();
-  const auditResponse = await fetch(`${base}/matchAudit?documentId=${auditId}`, {
+  const matchName = `${base}/matches/${encodeURIComponent(matchId)}`;
+  const auditName = `${base}/matchAudit/${auditId}`;
+  const commit = await fetch(`${base}:commit`, {
     method: "POST",
     headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-    body: JSON.stringify({ fields: {
-      matchId: { stringValue: matchId },
-      action: { stringValue: "QR_VERIFY" },
-      actorUid: { stringValue: uid },
-      confirmedBy: { stringValue: fields.confirmedBy.stringValue },
-      reason: { stringValue: "Assigned opposing captain confirmed the one-time match QR" },
-      timestamp: { timestampValue: new Date().toISOString() }
-    }})
+    body: JSON.stringify({
+      writes: [
+        {
+          update: {
+            name: matchName,
+            fields: {
+              matchCategory: { stringValue: "OFFICIAL" },
+              countsTowardOfficialStats: { booleanValue: true },
+              verifiedBy: { stringValue: uid },
+              verifiedAt: { timestampValue: new Date().toISOString() }
+            }
+          },
+          updateMask: { fieldPaths: ["matchCategory", "countsTowardOfficialStats", "verifiedBy", "verifiedAt"] },
+          currentDocument: { updateTime: match.updateTime }
+        },
+        {
+          update: {
+            name: auditName,
+            fields: {
+              matchId: { stringValue: matchId },
+              action: { stringValue: "QR_VERIFY" },
+              actorUid: { stringValue: uid },
+              confirmedBy: { stringValue: fields.confirmedBy.stringValue },
+              reason: { stringValue: "Assigned opposing captain confirmed the one-time match QR" },
+              timestamp: { timestampValue: new Date().toISOString() }
+            }
+          },
+          currentDocument: { exists: false }
+        }
+      ]
+    })
   });
-  if (!auditResponse.ok) return json({ error: "VERIFICATION_AUDIT_FAILED" }, 500);
+  if (!commit.ok) return json({ error: "SCORECARD_AND_AUDIT_COMMIT_FAILED" }, 409);
   return json({ ok: true, official: true });
 }
 async function notifyChat(request, env) {
@@ -280,7 +295,9 @@ async function mediaDelete(request, env) {
   if (key.startsWith("profilePhotos/")) {
     if (!key.startsWith(`profilePhotos/${uid}/`)) return json({ error: "MEDIA_FORBIDDEN" }, 403);
   } else if (key.startsWith("chatPhotos/")) {
-    const chatId = key.split("/")[1] || "";
+    const parts = key.split("/");
+    const chatId = parts[1] || "";
+    if (parts.length !== 4 || parts[2] !== uid) return json({ error: "MEDIA_FORBIDDEN" }, 403);
     const token = await googleAccessToken(env, ["https://www.googleapis.com/auth/datastore"]);
     const chat = await firestoreRequest(env, "chats/" + encodeURIComponent(chatId), "GET", token);
     const participants = chat?.fields?.participants?.arrayValue?.values?.map(v => v.stringValue) || [];
