@@ -598,7 +598,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun sendChatNotification(chatId: String, preview: String) {
+    private fun sendChatNotification(chatId: String, preview: String, messageId: String) {
         val user = auth.currentUser ?: return
         otpExecutor.execute {
             try {
@@ -609,7 +609,7 @@ class MainActivity : Activity() {
                     setRequestProperty("Authorization", "Bearer $token")
                 }
                 conn.outputStream.use {
-                    it.write(JSONObject().put("chatId", chatId).put("preview", preview)
+                    it.write(JSONObject().put("chatId", chatId).put("preview", preview).put("messageId", messageId)
                         .toString().toByteArray(Charsets.UTF_8))
                 }
                 conn.responseCode
@@ -633,10 +633,10 @@ class MainActivity : Activity() {
                 "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
             )
             cloudDb.collection("chats").document(chatId).collection("messages").add(message)
-                .addOnSuccessListener {
+                .addOnSuccessListener { messageDoc ->
                     cloudDb.collection("chats").document(chatId).update(
                         "updatedAt", com.google.firebase.firestore.FieldValue.serverTimestamp())
-                    sendChatNotification(chatId, text)
+                    sendChatNotification(chatId, text, messageDoc.id)
                 }
                 .addOnFailureListener { e -> toast("Message failed: ${e.localizedMessage}") }
         }
@@ -659,7 +659,7 @@ class MainActivity : Activity() {
                         "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()))
                         .addOnSuccessListener {
                             toast("Photo sent")
-                            sendChatNotification(chatId, "Sent a photo")
+                            sendChatNotification(chatId, "Sent a photo", messageRef.id)
                         }
                         .addOnFailureListener { e -> toast("Photo message failed: ${e.localizedMessage}") }
                 }
