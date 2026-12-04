@@ -719,6 +719,8 @@ class MainActivity : Activity() {
                     addView(TextView(this@MainActivity).apply { text = "Match type"; setTextColor(Color.DKGRAY) })
                     addView(type)
                     addView(oversInput)
+                    addView(TextView(this@MainActivity).apply { text = "Opposing captain RCC Account ID (from My Account)"; setTextColor(Color.DKGRAY) })
+                    addView(invitedCaptainInput)
                 }
                 AlertDialog.Builder(this).setTitle("Create one-time match QR").setView(layout)
                     .setNegativeButton("Cancel", null)
@@ -752,14 +754,18 @@ class MainActivity : Activity() {
                             "expiresAt" to com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + 10 * 60 * 1000))
                         )
                         cloudDb.collection("matchInvites").document(inviteId).set(doc)
-                            .addOnSuccessListener { showInviteQr(inviteId, names[a], names[b], type.selectedItem.toString(), overs ?: 0) }
+                            .addOnSuccessListener {
+                                val xiA = (teams[a].get("playingXI") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                                val xiB = (teams[b].get("playingXI") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                                showInviteQr(inviteId, names[a], names[b], type.selectedItem.toString(), overs ?: 0, xiA, xiB)
+                            }
                             .addOnFailureListener { e -> toast("Could not create QR: ${e.localizedMessage}") }
                     }.show()
             }
             .addOnFailureListener { e -> toast("Could not load teams: ${e.localizedMessage}") }
     }
 
-    private fun showInviteQr(inviteId: String, teamA: String, teamB: String, type: String, overs: Int) {
+    private fun showInviteQr(inviteId: String, teamA: String, teamB: String, type: String, overs: Int, teamAXI: List<String>, teamBXI: List<String>) {
         val payload = "RCCMATCH:$inviteId"
         try {
             val bitmap = BarcodeEncoder().createBitmap(
@@ -781,7 +787,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     activeInviteListener?.remove()
                     showTeamMatchScoring(teamA, teamB, type == "TEST_MATCH", overs,
-                        "QR setup confirmed by opposing captain")
+                        "QR confirmed. $teamA XI: ${teamAXI.joinToString(", ")}. $teamB XI: ${teamBXI.joinToString(", ")}", matchInviteId = inviteId)
                 }
             }
             val content = LinearLayout(this).apply {
