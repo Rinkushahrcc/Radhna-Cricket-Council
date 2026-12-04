@@ -183,11 +183,12 @@ async function verifyAndPromoteMatch(request, env) {
   if (!invite) return json({ error: "MATCH_INVITE_NOT_FOUND" }, 404);
   const fields = invite.fields || {};
   const expiresAt = Date.parse(fields.expiresAt?.timestampValue || "");
+  const confirmedAt = Date.parse(fields.confirmedAt?.timestampValue || "");
   if (fields.status?.stringValue !== "CONFIRMED" ||
       fields.createdBy?.stringValue !== uid ||
       !fields.confirmedBy?.stringValue ||
       fields.confirmedBy.stringValue !== fields.invitedCaptainUid?.stringValue ||
-      !Number.isFinite(expiresAt) || expiresAt <= Date.now())
+      !Number.isFinite(expiresAt) || !Number.isFinite(confirmedAt) || confirmedAt > expiresAt)
     return json({ error: "MATCH_NOT_CONFIRMED_BY_ASSIGNED_CAPTAIN_OR_EXPIRED" }, 403);
   const match = await firestoreRequest(env, "matches/" + matchId, "GET", token);
   if (!match) return json({ error: "SCORECARD_NOT_FOUND" }, 404);
