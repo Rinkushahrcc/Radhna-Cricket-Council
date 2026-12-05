@@ -123,6 +123,37 @@ async function createPhoneLinkIfAbsent(env, phone, uid, token) {
   if (!response.ok) throw new Error("FIRESTORE_" + response.status);
   return response.json();
 }
+async function reserveOtpSend(env, phone, token) {
+  const key = await sha256(phone);
+  const path = "otpRateLimits/" + key;
+  const current = await firestoreRequest(env, path, "GET", token);
+  const now = Date.now();
+  const lastSent = Date.parse(current?.fields?.lastSentAt?.timestampValue || "");
+  if (Number.isFinite(lastSent) && now - lastSent < 30_000) {
+    return Math.max(1, Math.ceil((30_000 - (now - lastSent)) / 1000));
+  }
+  const name = `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`;
+  const fields = {
+    phoneHash: { stringValue: key },
+    lastSentAt: { timestampValue: new Date(now).toISOString() }
+  };
+  const write = {
+    update: { name, fields },
+    ...(current?.updateTime
+      ? { currentDocument: { updateTime: current.updateTime } }
+      : { currentDocument: { exists: false } })
+  };
+  const response = await fetch(
+    `${FIRESTORE}/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents:commit`,
+    {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ writes: [write] })
+    }
+  );
+  if (!response.ok) return 30;
+  return 0;
+}
 async function verifyExistingFirebaseUser(idToken, env) {
   const response = await fetch(FIREBASE_LOOKUP + "?key=" + encodeURIComponent(env.FIREBASE_WEB_API_KEY), {
     method: "POST",
@@ -379,6 +410,14 @@ async function handle(request, env) {
   if (!/^\+91[6-9][0-9]{9}$/.test(phone)) return json({ error: "INVALID_PHONE" }, 400);
 
   if (url.pathname === "/auth/send") {
+    let retryAfter = 0;
+    try {
+      const adminToken = await googleAccessToken(env, ["https://www.googleapis.com/auth/datastore"]);
+      retryAfter = await reserveOtpSend(env, phone, adminToken);
+    } catch {
+      return json({ error: "OTP_RATE_LIMIT_CHECK_FAILED" }, 503);
+    }
+    if (retryAfter > 0) return json({ error: "OTP_RATE_LIMITED", retryAfterSeconds: retryAfter }, 429);
     const response = await fetch(MINI + "/v1/otp/send", {
       method: "POST",
       headers: { "X-Api-Key": env.MINIMOTH_API_KEY, "content-type": "application/json" },
